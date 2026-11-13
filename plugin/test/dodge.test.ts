@@ -58,11 +58,14 @@ describe('postLcdsDodge', () => {
     const fetchImpl = vi.fn().mockResolvedValue(response());
     await postLcdsDodge(fetchImpl);
 
-    expect(fetchImpl).toHaveBeenCalledWith(lcdsDodgeRoute(), {
-      method: 'POST',
-      body: JSON.stringify(LCDS_DODGE_BODY),
-    });
-    expect(LCDS_DODGE_BODY[3]).toBe('{}');
+    expect(fetchImpl).toHaveBeenCalledWith(lcdsDodgeRoute(), { method: 'POST' });
+    expect(LCDS_DODGE_BODY).toEqual(['', 'teambuilder-draft', 'quitV2', '']);
+  });
+
+  it('keeps the args array unescaped in the query', () => {
+    expect(lcdsDodgeRoute()).toBe(
+      '/lol-login/v1/session/invoke?destination=lcdsServiceProxy&method=call&args=["","teambuilder-draft","quitV2",""]',
+    );
   });
 });
 
@@ -185,6 +188,19 @@ describe('makeDodge', () => {
     const gameflow = routes.indexOf(GAMEFLOW_DODGE_ROUTE);
     expect(lcds).toBeGreaterThan(routes.lastIndexOf(TEAM_BUILDER_QUIT_ROUTE));
     expect(gameflow).toBeGreaterThan(lcds);
+    expect(fetchImpl).toHaveBeenCalledWith(lcdsDodgeRoute(), expect.any(Object));
+  });
+
+  it('goes straight to lcds when the champ select does not allow quitting', async () => {
+    const refusal = '{"errorCode":"RPC_ERROR","httpStatus":400,"message":"Current champ select does not allow quitting"}';
+    const { fetchImpl, state } = client({
+      quit: () => response({ ok: false, status: 400, text: refusal }),
+      phase: () => 'ChampSelect',
+    });
+    const pending = makeDodge({ fetchImpl, delayMs: 0 }).dodge();
+    await vi.advanceTimersByTimeAsync(10000);
+    await pending;
+    expect(state.quits).toBe(1);
     expect(fetchImpl).toHaveBeenCalledWith(lcdsDodgeRoute(), expect.any(Object));
   });
 

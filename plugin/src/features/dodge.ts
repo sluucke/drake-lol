@@ -59,7 +59,8 @@ export const GAMEFLOW_DODGE_ROUTE = '/lol-gameflow/v1/session/dodge';
 export const GAMEFLOW_SESSION_ROUTE = '/lol-gameflow/v1/session';
 export const GAMEFLOW_PHASE_ROUTE = '/lol-gameflow/v1/gameflow-phase';
 
-export const LCDS_DODGE_BODY = ['', 'teambuilder-draft', 'quitV2', '{}'];
+export const LCDS_DODGE_BODY = ['', 'teambuilder-draft', 'quitV2', ''];
+const QUIT_NOT_ALLOWED = /does not allow quit/i;
 
 export const DODGE_POST_TIMEOUT_MS = 8000;
 export const DODGE_VERIFY_DELAY_MS = 400;
@@ -87,12 +88,7 @@ export const DODGE_ATTEMPTS = 5;
 const DEFAULT_DELAY_MS = 250;
 
 export function lcdsDodgeRoute(body: string[] = LCDS_DODGE_BODY): string {
-  const params = new URLSearchParams({
-    destination: 'lcdsServiceProxy',
-    method: 'call',
-    args: JSON.stringify(body),
-  });
-  return `/lol-login/v1/session/invoke?${params.toString()}`;
+  return `/lol-login/v1/session/invoke?destination=lcdsServiceProxy&method=call&args=${JSON.stringify(body)}`;
 }
 
 export const DODGE_ROUTE = lcdsDodgeRoute();
@@ -182,10 +178,7 @@ export function postTeamBuilderQuit(fetchImpl: FetchLike = fetch, signal?: Abort
 }
 
 export function postLcdsDodge(fetchImpl: FetchLike = fetch, body: string[] = LCDS_DODGE_BODY): Promise<Response> {
-  return fetchImpl(lcdsDodgeRoute(body), {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  return fetchImpl(lcdsDodgeRoute(body), { method: 'POST' });
 }
 
 export async function postGameflowDodge(fetchImpl: FetchLike = fetch): Promise<Response | null> {
@@ -307,6 +300,10 @@ export function makeDodge({
           if (!postAccepted(res)) {
             refused += 1;
             reason = explain(status);
+            if (QUIT_NOT_ALLOWED.test(hint)) {
+              note(i, 'team-builder', status, hint, null);
+              break;
+            }
           } else {
             accepted += 1;
             phase = await verify();
@@ -319,7 +316,7 @@ export function makeDodge({
         if (i < attempts && delayMs > 0) await sleep(delayMs);
       }
 
-      if (accepted === 0 && refused === attempts) {
+      if (accepted === 0 && refused === tried) {
         for (const step of fallbackSteps) {
           try {
             onStatus(`${step.name}…`);
