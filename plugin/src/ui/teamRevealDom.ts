@@ -253,7 +253,8 @@ function readAllyLabels(doc: RevealDoc, minCount: number): RevealLabel[] {
 function isRealName(text: string, riotId: string | undefined): boolean {
   const lower = text.trim().toLowerCase();
   const id = String(riotId || '').trim().toLowerCase();
-  return lower === id || lower === (id.split('#')[0] || '');
+  const nameOnly = id.split('#')[0] || '';
+  return lower === id || lower === nameOnly || (nameOnly !== '' && lower.startsWith(`${nameOnly} (`));
 }
 
 function isApplied(label: RevealLabel | null | undefined): boolean {
@@ -336,15 +337,17 @@ function applyLabel(doc: RevealDoc, label: RevealLabel, info: RevealSnapshotRow,
   if (!label.dataset) label.dataset = {};
   const wl = readRowWl(info);
   const showWl = hasMatchWl(info);
-  const sig = `${info.riotId}|${showWl ? `${wl.wins}|${wl.losses}|${wl.winRate}` : 'pending'}`;
   const showing = stillShowsOurReveal(label);
+  const liveMasked = showing ? readOriginalName(label) : String(label.textContent || '').trim();
+  const sig = `${info.riotId}|${showWl ? `${wl.wins}|${wl.losses}|${wl.winRate}` : 'pending'}|${liveMasked}`;
   if (showing && label.dataset[LABEL_SIG_KEY] === sig && label.dataset[LOBBY_KEY] === lobbyKey) return;
   recordOriginals(label, Boolean(label.dataset[APPLIED_KEY]) && !showing);
   label.setAttribute?.('data-drake-reveal-root', '1');
   label.dataset[ROOT_KEY] = '1';
   label.dataset[LOBBY_KEY] = lobbyKey;
   const masked = readOriginalName(label);
-  if (masked && !isRealName(masked, info.riotId)) {
+  const showMasked = Boolean(masked) && !isRealName(masked, info.riotId);
+  if (showMasked) {
     label.setAttribute?.('title', masked);
   } else {
     const title = label.dataset[ORIGINAL_TITLE_KEY];
@@ -354,13 +357,11 @@ function applyLabel(doc: RevealDoc, label: RevealLabel, info: RevealSnapshotRow,
   const name = makeSpan(doc, 'drake-reveal-name', info.riotId, '');
   if (name && label.append) {
     const parts: RevealSpan[] = [name];
-    if (showWl) {
-      const stats = makeSpan(
-        doc,
-        'drake-reveal-stats',
-        formatWl(wl.wins, wl.losses, wl.winRate),
-        'font-size:0.85em;opacity:0.8;',
-      );
+    const statsParts: string[] = [];
+    if (showWl) statsParts.push(formatWl(wl.wins, wl.losses, wl.winRate));
+    if (showMasked) statsParts.push(masked);
+    if (statsParts.length) {
+      const stats = makeSpan(doc, 'drake-reveal-stats', statsParts.join(' · '), 'font-size:0.85em;opacity:0.8;');
       if (stats) parts.push(stats);
     }
     label.textContent = '';

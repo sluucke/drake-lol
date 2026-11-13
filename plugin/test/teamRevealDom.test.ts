@@ -125,7 +125,9 @@ class FakeEl {
   }
 
   querySelector(sel: string) {
-    if (sel === '.drake-reveal-name') return this.kids.find((kid) => kid.className === 'drake-reveal-name') ?? null;
+    if (sel === '.drake-reveal-name' || sel === '.drake-reveal-stats') {
+      return this.kids.find((kid) => kid.className === sel.slice(1)) ?? null;
+    }
     return null;
   }
 
@@ -682,7 +684,7 @@ describe('teamRevealDom', () => {
     ctl.setEnabled(true);
     const pending = ctl.handleSession({ myTeam: [{ cellId: 0 }] });
     expect(label.innerHTML).toContain('RealOne#TAG');
-    expect(label.innerHTML).not.toContain('drake-reveal-stats');
+    expect(label.innerHTML).not.toContain('8W');
 
     finish([{ cellId: 0, riotId: 'RealOne#TAG', wins: 8, losses: 2, winRate: 80, matchesUsed: 10 }]);
     await pending;
@@ -1055,9 +1057,9 @@ describe('teamRevealDom', () => {
     ctl.setEnabled(true);
     await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }, { cellId: 2 }] });
 
-    expect(a.textContent).toBe('One#1');
-    expect(b.textContent).toBe('Two#2');
-    expect(c.textContent).toBe('Three#3');
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
+    expect(c.querySelector('.drake-reveal-name')?.textContent).toBe('Three#3');
   });
 
   it('champion name nodes are never relabelled', async () => {
@@ -1082,8 +1084,8 @@ describe('teamRevealDom', () => {
     ctl.setEnabled(true);
     await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }, { cellId: 2 }] });
 
-    expect(a.textContent).toBe('One#1');
-    expect(b.textContent).toBe('Two#2');
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
     expect(champ.textContent).toBe('Ahri');
     expect(skin.textContent).toBe('Star Guardian');
     expect(champ.dataset.drakeTeamRevealApplied).toBeUndefined();
@@ -1103,8 +1105,28 @@ describe('teamRevealDom', () => {
     await ctl.handleSession({ myTeam: [{ cellId: 0 }] });
 
     expect(a.querySelector('.drake-reveal-name')?.textContent).toBe(riotId);
-    expect(a.textContent).toBe(`${riotId}3W/1L · 75%`);
+    expect(a.textContent).toBe(`${riotId}3W/1L · 75% · Masked A`);
     expect(a.htmlWrites.some((html) => html.includes('<b>'))).toBe(false);
+  });
+
+  it('stats line shows the masked name next to the record', async () => {
+    const a = new FakeEl(1, 'Murk Wolf');
+    const b = new FakeEl(2, 'Self');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'Real#1', wins: 3, losses: 1, winRate: 75, matchesUsed: 4 },
+        { cellId: 1, riotId: 'Self#2' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+
+    expect(a.querySelector('.drake-reveal-stats')?.textContent).toBe('3W/1L · 75% · Murk Wolf');
+    expect(b.querySelector('.drake-reveal-stats')).toBeNull();
   });
 
   it('hover shows the masked name', async () => {
@@ -1256,8 +1278,8 @@ describe('teamRevealDom', () => {
     ctl.setEnabled(true);
     await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
 
-    expect(a.textContent).toBe('One#1');
-    expect(b.textContent).toBe('Two#2');
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
   });
 
   it('skips enemy labels when the ally labels cover every row', async () => {
@@ -1284,8 +1306,8 @@ describe('teamRevealDom', () => {
 
     expect(enemyA.textContent).toBe('Enemy A');
     expect(enemyB.textContent).toBe('Enemy B');
-    expect(a.textContent).toBe('One#1');
-    expect(b.textContent).toBe('Two#2');
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
   });
 
   it('restores a label with no original markup as text, not HTML', async () => {
@@ -1338,7 +1360,7 @@ describe('teamRevealDom', () => {
 
     ctl.setEnabled(true);
     await ctl.handleSession({ gameId: 111, myTeam: [{ cellId: 0 }, { cellId: 1 }] });
-    expect(oldA.textContent).toBe('OldA#1');
+    expect(oldA.querySelector('.drake-reveal-name')?.textContent).toBe('OldA#1');
 
     oldA.isConnected = false;
     oldB.isConnected = false;
@@ -1347,8 +1369,8 @@ describe('teamRevealDom', () => {
     b.isConnected = true;
     const lobbyB = { gameId: 222, myTeam: [{ cellId: 0 }, { cellId: 1 }] };
     await ctl.handleSession(lobbyB);
-    expect(a.textContent).toBe('NewA#2');
-    expect(b.textContent).toBe('NewB#2');
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('NewA#2');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('NewB#2');
 
     oldA.isConnected = true;
     oldB.isConnected = true;
@@ -1358,8 +1380,8 @@ describe('teamRevealDom', () => {
     expect(oldA.textContent).toBe('Old masked A');
     expect(oldB.textContent).toBe('Old masked B');
     expect(oldA.dataset.drakeLobby).toBeUndefined();
-    expect(a.textContent).toBe('NewA#2');
-    expect(b.textContent).toBe('NewB#2');
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('NewA#2');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('NewB#2');
     expect(a.dataset.drakeLobby).toBe('game:222');
   });
 
