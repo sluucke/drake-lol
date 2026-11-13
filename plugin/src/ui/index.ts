@@ -178,10 +178,11 @@ export function startUI({
   const status = makeStatus({ lcu });
   let dodgeStatus = (detail: string) => console.log(TAG, 'dodge', detail);
   let say = (text: string | undefined, good: boolean) => console.log(TAG, text, good ? 'ok' : 'err');
+  const diag = overlayHost ? null : makeDiagnostics({ port: cfg.port, token: cfg.token });
   const dodger = makeDodge({
     onStatus: (detail) => dodgeStatus(detail),
+    ...(diag ? { diag } : {}),
   });
-  const diag = overlayHost ? null : makeDiagnostics({ port: cfg.port, token: cfg.token });
   const restarter = makeRestartUx({ lcu });
   const opener = makeOpener({ port: cfg.port, token: cfg.token });
   const presence = makePresence({ lcu });
@@ -537,11 +538,15 @@ export function startUI({
     try {
       const result = await dodger.dodge();
       console.log(TAG, 'dodge result', result);
-      const msg = result.ok
-        ? `Dodged champ select${result.detail ? ` (${result.detail})` : ''}`
-        : result.reason;
-      say(msg, result.ok);
-      store.getState().patchChampSelect({ dodge: result.ok ? 'done' : 'failed' });
+      const suffix = result.detail ? ` (${result.detail})` : '';
+      if (result.ok) {
+        say(`Dodged champ select${suffix}`, true);
+      } else if (result.pending) {
+        say(`Still leaving champ select${suffix}`, false);
+      } else {
+        say(`${result.reason}${suffix}`, false);
+      }
+      store.getState().patchChampSelect({ dodge: result.ok ? 'done' : result.pending ? 'pending' : 'failed' });
       return result;
     } finally {
       dodgeBusy = false;

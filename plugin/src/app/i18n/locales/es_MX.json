@@ -115,6 +115,7 @@
       "dodging": "Esquivando…",
       "dodged": "¡Esquivada!",
       "dodgeFailed": "Error",
+      "dodgePending": "Saliendo…",
       "mapSide": "Mostrar el lado del mapa en la Selección de campeones",
       "muteAll": "Silenciar a tus compañeros automáticamente en la Selección de campeones",
       "autoMessage": "Enviar un mensaje automático al conectarse al chat",

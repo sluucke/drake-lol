@@ -11,7 +11,7 @@ import { Layer } from '../../ui/Layer';
 import { DURATION, EASE_OUT } from '../../ui/motion';
 import type { DodgeStatus } from '../../store/champSelectSlice';
 
-const DODGE_LABELS: Record<DodgeStatus, string> = { idle: 'dodgeButton', busy: 'dodging', done: 'dodged', failed: 'dodgeFailed' };
+const DODGE_LABELS: Record<DodgeStatus, string> = { idle: 'dodgeButton', busy: 'dodging', pending: 'dodgePending', done: 'dodged', failed: 'dodgeFailed' };
 
 const RISE = {
   initial: { opacity: 0, y: 10 },

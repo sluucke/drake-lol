@@ -16,7 +16,7 @@ import {
   postAccepted,
   postLcdsDodge,
   buildGameflowDodgeBody,
-  dodgeSteps,
+  fallbackDodgeSteps,
   postTeamBuilderQuit,
   TEAM_BUILDER_QUIT_ROUTE,
 } from '../src/features/dodge';
@@ -79,9 +79,9 @@ describe('leftChampSelect', () => {
   });
 });
 
-describe('dodgeSteps', () => {
-  it('tries the team builder quit first, then lcds, gameflow and legacy lcds', () => {
-    expect(dodgeSteps(fetch).map((step) => step.name)).toEqual(['team-builder', 'lcds', 'gameflow', 'lcds-legacy']);
+describe('fallbackDodgeSteps', () => {
+  it('lists lcds then gameflow', () => {
+    expect(fallbackDodgeSteps(fetch).map((step) => step.name)).toEqual(['lcds', 'gameflow']);
   });
 });
 
@@ -103,93 +103,133 @@ describe('makeDodge', () => {
     vi.useRealTimers();
   });
 
-  function exitAfterDodge(_fetchImpl: unknown) {
-    let checks = 0;
-    return vi.fn(async (route: string) => {
-      if (route === SESSION_ROUTE) {
-        checks += 1;
-        return response({ ok: checks < 2, status: checks < 2 ? 200 : 404 });
-      }
-      if (route === GAMEFLOW_PHASE_ROUTE) {
-        return response({ json: checks < 2 ? 'ChampSelect' : 'Lobby' });
-      }
-      if (route === GAMEFLOW_SESSION_ROUTE) {
-        return response({
-          json: { phase: 'ChampSelect', gameDodge: { state: 'Invalid', dodgeIds: [] } },
-        });
-      }
-      return response();
-    });
+  interface Setup {
+    quit?: (n: number) => Response | Promise<Response>;
+    phase?: (quits: number) => string | null;
   }
 
-  it('succeeds only after champ select ends', async () => {
-    const fetchImpl = exitAfterDodge(vi.fn());
-
-    const pending = makeDodge({
-      fetchImpl,
-      attempts: 1,
-      delayMs: 0,
-      onStatus: () => {},
-    }).dodge();
-
-    await vi.advanceTimersByTimeAsync(DODGE_VERIFY_DELAY_MS + 1200);
-    await expect(pending).resolves.toEqual({
-      ok: true,
-      detail: 'left on attempt 1',
-    });
-  });
-
-  it('falls back to legacy lcds and gameflow when needed', async () => {
-    const fetchImpl = exitAfterDodge(vi.fn());
-
-    const pending = makeDodge({
-      fetchImpl,
-      attempts: 1,
-      delayMs: 0,
-      onStatus: () => {},
-    }).dodge();
-
-    await vi.advanceTimersByTimeAsync(DODGE_VERIFY_DELAY_MS + 1200);
-    await pending;
-
-    expect(fetchImpl).toHaveBeenCalledWith(lcdsDodgeRoute(), expect.any(Object));
-    expect(fetchImpl).toHaveBeenCalledWith(GAMEFLOW_DODGE_ROUTE, expect.objectContaining({
-      method: 'POST',
-      body: expect.stringContaining('dodgeData'),
-    }));
-    expect(fetchImpl).toHaveBeenCalledWith(lcdsDodgeRoute(LCDS_DODGE_BODY_LEGACY), expect.any(Object));
-  });
-
-  it('retries when practice-style exits are slow', async () => {
-    let posts = 0;
-    const fetchImpl = vi.fn(async (route: string) => {
-      if (route.startsWith('/lol-login/v1/session/invoke')) {
-        posts += 1;
-        return response();
+  function client({ quit = () => response({ status: 204 }), phase = () => 'Lobby' }: Setup = {}) {
+    const state = { quits: 0 };
+    const fetchImpl = vi.fn(async (route: string, _init?: RequestInit) => {
+      if (route === TEAM_BUILDER_QUIT_ROUTE) {
+        state.quits += 1;
+        return quit(state.quits);
       }
-      if (route === SESSION_ROUTE) {
-        return response({ ok: posts < 3, status: posts < 3 ? 200 : 404 });
-      }
-      if (route === GAMEFLOW_PHASE_ROUTE) {
-        return response({ json: posts < 3 ? 'ChampSelect' : 'Lobby' });
+      if (route === GAMEFLOW_PHASE_ROUTE) return response({ json: phase(state.quits) });
+      if (route === SESSION_ROUTE) return response({ json: { timer: { phase: 'BAN_PICK' } } });
+      if (route === GAMEFLOW_SESSION_ROUTE) {
+        return response({ json: { phase: 'ChampSelect', gameDodge: { state: 'Invalid', dodgeIds: [] } } });
       }
       return response();
     });
+    return { fetchImpl, state };
+  }
 
-    const pending = makeDodge({
-      fetchImpl,
-      steps: [{ name: 'lcds', run: () => postLcdsDodge(fetchImpl) }],
-      attempts: 5,
-      delayMs: 0,
-      onStatus: () => {},
-    }).dodge();
+  it('posts only the team builder quit when it works', async () => {
+    const { fetchImpl } = client();
+    const pending = makeDodge({ fetchImpl, delayMs: 0 }).dodge();
+    await vi.advanceTimersByTimeAsync(DODGE_VERIFY_DELAY_MS + 50);
+    await expect(pending).resolves.toEqual({ ok: true, detail: 'left on attempt 1' });
+    const posts = fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.[0]).toBe(TEAM_BUILDER_QUIT_ROUTE);
+  });
 
-    await vi.advanceTimersByTimeAsync(15000);
-    await expect(pending).resolves.toEqual({
-      ok: true,
-      detail: 'left on attempt 3',
+  it('retries until the phase leaves champ select', async () => {
+    const { fetchImpl } = client({ phase: (quits) => (quits < 3 ? 'ChampSelect' : 'Lobby') });
+    const pending = makeDodge({ fetchImpl, delayMs: 0 }).dodge();
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(pending).resolves.toEqual({ ok: true, detail: 'left on attempt 3' });
+  });
+
+  it('slow exit reports pending', async () => {
+    const { fetchImpl, state } = client({ phase: () => 'ChampSelect' });
+    const pending = makeDodge({ fetchImpl, delayMs: 0 }).dodge();
+    await vi.advanceTimersByTimeAsync(10000);
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    expect(result.pending).toBe(true);
+    expect(state.quits).toBe(5);
+    const routes = fetchImpl.mock.calls.map(([route]) => route);
+    expect(routes.some((route) => route.startsWith('/lol-login/'))).toBe(false);
+    expect(routes).not.toContain(GAMEFLOW_DODGE_ROUTE);
+  });
+
+  it('falls back to lcds only after every quit is refused', async () => {
+    const { fetchImpl, state } = client({
+      quit: () => response({ ok: false, status: 404 }),
+      phase: () => 'ChampSelect',
     });
-  }, 10000);
+    const pending = makeDodge({ fetchImpl, delayMs: 0 }).dodge();
+    await vi.advanceTimersByTimeAsync(10000);
+    await pending;
+    expect(state.quits).toBe(5);
+    const routes = fetchImpl.mock.calls.map(([route]) => route);
+    const lcds = routes.findIndex((route) => route.startsWith('/lol-login/v1/session/invoke'));
+    const gameflow = routes.indexOf(GAMEFLOW_DODGE_ROUTE);
+    expect(lcds).toBeGreaterThan(routes.lastIndexOf(TEAM_BUILDER_QUIT_ROUTE));
+    expect(gameflow).toBeGreaterThan(lcds);
+    expect(fetchImpl).toHaveBeenCalledWith(lcdsDodgeRoute(), expect.any(Object));
+    expect(fetchImpl).not.toHaveBeenCalledWith(lcdsDodgeRoute(LCDS_DODGE_BODY_LEGACY), expect.any(Object));
+  });
+
+  it('does not use the fallbacks when a quit was accepted', async () => {
+    const { fetchImpl } = client({
+      quit: (n) => (n === 1 ? response({ ok: false, status: 500 }) : response({ status: 204 })),
+      phase: () => 'ChampSelect',
+    });
+    const pending = makeDodge({ fetchImpl, delayMs: 0 }).dodge();
+    await vi.advanceTimersByTimeAsync(10000);
+    await pending;
+    expect(fetchImpl).not.toHaveBeenCalledWith(lcdsDodgeRoute(), expect.any(Object));
+  });
+
+  it('fails with a reason when nothing is accepted', async () => {
+    const { fetchImpl } = client({
+      quit: () => response({ ok: false, status: 404 }),
+      phase: () => 'ChampSelect',
+    });
+    const pending = makeDodge({ fetchImpl, delayMs: 0, fallbackSteps: [] }).dodge();
+    await vi.advanceTimersByTimeAsync(10000);
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    expect(result.pending).toBeUndefined();
+    expect(result.reason).toBe('you have to be in champ select to dodge');
+  });
+
+  it('uses an 8 second timeout', async () => {
+    const fetchImpl = vi.fn((route: string, init?: RequestInit) => {
+      if (route === TEAM_BUILDER_QUIT_ROUTE) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      }
+      return Promise.resolve(response());
+    });
+    const pending = makeDodge({ fetchImpl, attempts: 1, delayMs: 0 }).dodge();
+    await vi.advanceTimersByTimeAsync(7900);
+    const early = vi.fn();
+    void pending.then(early);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(early).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(pending).resolves.toMatchObject({ ok: false, reason: 'the client did not respond in time' });
+  });
+
+  it('logs each attempt with phase and timer phase', async () => {
+    const { fetchImpl } = client({ phase: (quits) => (quits < 2 ? 'ChampSelect' : 'Lobby') });
+    const log = vi.fn();
+    const pending = makeDodge({ fetchImpl, delayMs: 0, diag: { log } }).dodge();
+    await vi.advanceTimersByTimeAsync(5000);
+    await pending;
+    expect(log).toHaveBeenCalledWith('dodge', {
+      attempt: 1, step: 'team-builder', status: 204, hint: '', phase: 'ChampSelect', timerPhase: 'BAN_PICK',
+    });
+    expect(log).toHaveBeenCalledWith('dodge', {
+      attempt: 2, step: 'team-builder', status: 204, hint: '', phase: 'Lobby', timerPhase: 'BAN_PICK',
+    });
+    expect(log).toHaveBeenCalledWith('dodge', expect.objectContaining({ step: 'result', ok: true }));
+  });
 });
 
 describe('withTimeout', () => {

@@ -40,6 +40,12 @@ describe('ClientDocks', () => {
     expect(within(portalTarget).getByRole('button', { name: 'Failed' })).toBeTruthy();
   });
 
+  it('shows the pending label', () => {
+    const { portalTarget, store } = setup({ active: true });
+    act(() => store.getState().patchChampSelect({ dodge: 'pending' }));
+    expect(within(portalTarget).getByRole('button', { name: 'Leaving…' })).toBeTruthy();
+  });
+
   it('hides Dodge when the in-client toggle is off', () => {
     const { portalTarget } = setup({ active: true }, { queue_dodge_in_client: false });
     expect(within(portalTarget).queryByRole('button', { name: 'Dodge' })).toBeNull();

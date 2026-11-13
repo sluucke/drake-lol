@@ -115,6 +115,7 @@
       "dodging": "Saindo…",
       "dodged": "Saiu!",
       "dodgeFailed": "Falhou",
+      "dodgePending": "Saindo…",
       "mapSide": "Mostrar o lado do mapa na seleção de campeões",
       "muteAll": "Silenciar aliados automaticamente na seleção de campeões",
       "autoMessage": "Enviar mensagem automática ao conectar no chat",
