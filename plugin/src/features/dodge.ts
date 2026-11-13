@@ -281,7 +281,6 @@ export function makeDodge({
           reason: result.reason ?? null,
           timerPhase,
         });
-        if (!result.ok && !result.pending) onStatus(`failed: ${result.reason}`);
         return result;
       };
 

@@ -47,6 +47,8 @@ import { makeSummonerIdLoader } from '../features/summonerId';
 import { startApp } from '../app/main';
 import { createDrakeStore } from '../app/store/createDrakeStore';
 import { loadLocale } from '../app/i18n/loadLocale';
+import { createTranslator } from '../app/i18n/runtime';
+import { DICTS } from '../app/i18n/locales/index';
 import type { Lcu } from '../lcu';
 import type { PluginConfig, SettingsPatch, SettingsValues } from '../settings';
 import type { SubscribeFn } from '../subscribe';
@@ -177,6 +179,7 @@ export function startUI({
   
   const status = makeStatus({ lcu });
   let dodgeStatus = (detail: string) => console.log(TAG, 'dodge', detail);
+  let dodgeResetTimer: number | null = null;
   let say = (text: string | undefined, good: boolean) => console.log(TAG, text, good ? 'ok' : 'err');
   const diag = overlayHost ? null : makeDiagnostics({ port: cfg.port, token: cfg.token });
   const dodger = makeDodge({
@@ -535,22 +538,29 @@ export function startUI({
     dodgeBusy = true;
     store.getState().patchChampSelect({ dodge: 'busy' });
     say('Dodging…', true);
+    if (dodgeResetTimer !== null) {
+      window.clearTimeout(dodgeResetTimer);
+      dodgeResetTimer = null;
+    }
     try {
       const result = await dodger.dodge();
       console.log(TAG, 'dodge result', result);
-      const suffix = result.detail ? ` (${result.detail})` : '';
+      const t = createTranslator(store.getState().session.locale, DICTS);
       if (result.ok) {
-        say(`Dodged champ select${suffix}`, true);
+        say(t('queue.dodged'), true);
       } else if (result.pending) {
-        say(`Still leaving champ select${suffix}`, false);
+        say(t('queue.dodgePendingLine'), false);
       } else {
-        say(`${result.reason}${suffix}`, false);
+        say(t('queue.dodgeFailedLine'), false);
       }
       store.getState().patchChampSelect({ dodge: result.ok ? 'done' : result.pending ? 'pending' : 'failed' });
       return result;
     } finally {
       dodgeBusy = false;
-      window.setTimeout(() => store.getState().patchChampSelect({ dodge: 'idle' }), 2500);
+      dodgeResetTimer = window.setTimeout(() => {
+        dodgeResetTimer = null;
+        store.getState().patchChampSelect({ dodge: 'idle' });
+      }, 2500);
     }
   }
 
@@ -565,7 +575,6 @@ export function startUI({
 
     say = sayUi;
     dodgeStatus = (detail) => {
-      sayUi(detail, true);
       console.log(TAG, 'dodge', detail);
     };
 

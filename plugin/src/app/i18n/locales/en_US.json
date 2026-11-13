@@ -116,6 +116,8 @@
       "dodged": "Dodged!",
       "dodgeFailed": "Failed",
       "dodgePending": "Leaving…",
+      "dodgePendingLine": "Still leaving champ select. Check the client.",
+      "dodgeFailedLine": "Could not leave champ select.",
       "mapSide": "Show map side in champ select",
       "muteAll": "Auto-mute teammates in champ select",
       "autoMessage": "Auto-send message on chat connect",

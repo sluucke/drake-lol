@@ -67,7 +67,10 @@ describe('ScoutCard', () => {
     const card = container.querySelector('.drk-scout-card')!;
     expect(card.className).toContain('is-you');
     expect(screen.getByRole('heading').textContent).toContain('Me#TAG');
-    expect(screen.getByRole('heading').textContent).toContain('(You)');
+    expect(screen.getByRole('heading').textContent).not.toContain('(You)');
+    const you = container.querySelector('.drk-scout-card__you')!;
+    expect(you.textContent).toBe('(You)');
+    expect(you.parentElement!.className).toBe('drk-scout-card__head');
     expect(screen.getByText('Gold II · 45 LP')).toBeTruthy();
     expect(screen.getByText('Recent W/L · last 10 games')).toBeTruthy();
     expect(card.querySelector('.drk-wl .is-win')!.textContent).toBe('8W');
@@ -115,7 +118,7 @@ describe('ScoutCard', () => {
     const { container } = render(ROW, 'pt_BR');
     expect(screen.getByText('Ouro II · 45 PDL')).toBeTruthy();
     expect(container.querySelector('.drk-wl .is-win')!.textContent).toBe('8V');
-    expect(screen.getByRole('heading').textContent).toContain('(Você)');
+    expect(container.querySelector('.drk-scout-card__you')!.textContent).toBe('(Você)');
   });
 
   it('shows the masked name under the Riot ID', () => {

@@ -116,6 +116,8 @@
       "dodged": "Dodgat!",
       "dodgeFailed": "Misslyckades",
       "dodgePending": "Lämnar…",
+      "dodgePendingLine": "Lämnar fortfarande champ select. Kontrollera klienten.",
+      "dodgeFailedLine": "Kunde inte lämna champ select.",
       "mapSide": "Visa kartsida i champ select",
       "muteAll": "Tysta lagkamrater automatiskt i champ select",
       "autoMessage": "Skicka meddelande automatiskt när chatten ansluter",

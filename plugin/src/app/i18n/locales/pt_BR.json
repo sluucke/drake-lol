@@ -116,6 +116,8 @@
       "dodged": "Saiu!",
       "dodgeFailed": "Falhou",
       "dodgePending": "Saindo…",
+      "dodgePendingLine": "Ainda saindo da seleção de campeões. Confira o cliente.",
+      "dodgeFailedLine": "Não foi possível sair da seleção de campeões.",
       "mapSide": "Mostrar o lado do mapa na seleção de campeões",
       "muteAll": "Silenciar aliados automaticamente na seleção de campeões",
       "autoMessage": "Enviar mensagem automática ao conectar no chat",

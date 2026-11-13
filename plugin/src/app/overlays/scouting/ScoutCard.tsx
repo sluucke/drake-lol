@@ -157,8 +157,8 @@ export function ScoutCard({ row, index = 0 }: ScoutCardProps) {
         {roleIcon && <img className="drk-scout-card__role" src={roleIcon} alt="" title={roleName} />}
         <h3 className="drk-scout-card__name" title={row.riotId || undefined}>
           {row.riotId || t('overlays.scouting.unknown')}
-          {row.isLocalPlayer && <span className="drk-scout-card__you">{` ${t('overlays.scouting.you')}`}</span>}
         </h3>
+        {row.isLocalPlayer && <span className="drk-scout-card__you">{t('overlays.scouting.you')}</span>}
       </header>
       {showMasked && (
         <p className="drk-scout-card__masked" title={row.maskedName}>
