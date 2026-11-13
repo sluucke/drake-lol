@@ -52,7 +52,9 @@ class FakeEl {
   style = { cssText: '' };
   isConnected = true;
   kids: FakeEl[] = [];
+  originalKids: FakeEl[] = [];
   text: string;
+  nodeType = 1;
   htmlWrites: string[] = [];
   attrs = new Map<string, string>();
   parentElement: FakeParent | null = null;
@@ -61,7 +63,26 @@ class FakeEl {
     public order: number,
     text = '',
   ) {
-    this.text = text;
+    this.text = '';
+    if (order >= 0 && text) {
+      this.kids = [FakeEl.textNode(text)];
+      this.originalKids = this.kids;
+    }
+    else this.text = text;
+  }
+
+  static textNode(text: string): FakeEl {
+    const node = new FakeEl(-1, text);
+    node.nodeType = 3;
+    return node;
+  }
+
+  clientText(): FakeEl {
+    return this.originalKids[0];
+  }
+
+  get childNodes(): FakeEl[] {
+    return this.kids;
   }
 
   get textContent(): string {
@@ -75,7 +96,9 @@ class FakeEl {
 
   get innerHTML(): string {
     return this.kids.length
-      ? this.kids.map((kid) => `<span class="${kid.className}">${kid.textContent}</span>`).join('')
+      ? this.kids
+          .map((kid) => (kid.nodeType === 3 ? kid.textContent : `<span class="${kid.className}">${kid.textContent}</span>`))
+          .join('')
       : this.text;
   }
 
@@ -86,7 +109,7 @@ class FakeEl {
   }
 
   append(...nodes: (FakeEl | string)[]) {
-    for (const node of nodes) this.kids.push(typeof node === 'string' ? new FakeEl(-1, node) : node);
+    for (const node of nodes) this.kids.push(typeof node === 'string' ? FakeEl.textNode(node) : node);
   }
 
   setAttribute(name: string, value: string) {
@@ -997,6 +1020,8 @@ describe('teamRevealDom', () => {
 
     a.isConnected = false;
     b.isConnected = false;
+    a.clientText().textContent = 'Masked C';
+    b.clientText().textContent = 'Masked D';
     await ctl.handleSession(null);
     const lobbyB = { gameId: 222, myTeam: [{ cellId: 0 }, { cellId: 1 }] };
     await ctl.handleSession(lobbyB);
@@ -1007,8 +1032,8 @@ describe('teamRevealDom', () => {
 
     expect(a.textContent).toContain('NewA#2');
     expect(b.textContent).toContain('NewB#2');
-    expect(a.getAttribute('title')).toBe('Masked A');
-    expect(b.getAttribute('title')).toBe('Masked B');
+    expect(a.getAttribute('title')).toBe('Masked C');
+    expect(b.getAttribute('title')).toBe('Masked D');
     expect(a.dataset.drakeLobby).toBe('game:222');
   });
 
@@ -1150,6 +1175,48 @@ describe('teamRevealDom', () => {
     await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
 
     expect(spy.last().rows.map((row) => row.maskedName)).toEqual(['Masked A', 'Masked B']);
+  });
+
+  it('masked name follows the player when a hidden-name lobby swaps pick order', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const spy = viewSpy();
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1', puuid: 'p1', assignedPosition: 'TOP' },
+        { cellId: 1, riotId: 'Two#2', puuid: 'p2', assignedPosition: 'MIDDLE' },
+      ],
+      publishView: spy.publishView,
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({
+      myTeam: [
+        { cellId: 0, puuid: 'p1', assignedPosition: 'TOP' },
+        { cellId: 1, puuid: 'p2', assignedPosition: 'MIDDLE' },
+      ],
+    });
+    expect(spy.last().rows.map((row) => [row.riotId, row.maskedName])).toEqual([
+      ['One#1', 'Masked A'],
+      ['Two#2', 'Masked B'],
+    ]);
+
+    a.clientText().textContent = 'Masked B';
+    b.clientText().textContent = 'Masked A';
+    await ctl.handleSession({
+      myTeam: [
+        { cellId: 0, puuid: 'p2', assignedPosition: 'TOP' },
+        { cellId: 1, puuid: 'p1', assignedPosition: 'MIDDLE' },
+      ],
+    });
+
+    const byId = Object.fromEntries(spy.last().rows.map((row) => [row.riotId, row.maskedName]));
+    expect(byId).toEqual({ 'One#1': 'Masked A', 'Two#2': 'Masked B' });
+    expect(a.getAttribute('title')).toBe('Masked B');
+    expect(b.getAttribute('title')).toBe('Masked A');
   });
 
   it('does not report a masked name when the label already showed the real name', async () => {

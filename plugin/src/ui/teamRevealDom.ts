@@ -38,8 +38,12 @@ export interface RevealDumpNode {
   className?: unknown;
   attributes?: ArrayLike<{ name: string }>;
   children?: ArrayLike<RevealDumpNode>;
-  childNodes?: ArrayLike<{ nodeType: number; textContent: string | null }>;
+  childNodes?: ArrayLike<RevealClientNode>;
   textContent?: string | null;
+}
+
+export interface RevealClientNode extends RevealTextNode {
+  nodeType: number;
 }
 
 export interface RevealParent extends RevealDumpNode {
@@ -150,7 +154,6 @@ type WlSource = Partial<Pick<RevealSnapshotRow, 'wins' | 'losses' | 'winRate' | 
 
 const ORIGINAL_NAME_KEY = 'drakeTeamRevealOriginal';
 const APPLIED_KEY = 'drakeTeamRevealApplied';
-const ORIGINAL_HTML_KEY = 'drakeTeamRevealOriginalHtml';
 const ORIGINAL_STYLE_KEY = 'drakeTeamRevealOriginalStyle';
 const ORIGINAL_TITLE_KEY = 'drakeTeamRevealOriginalTitle';
 const ROOT_KEY = 'drakeRevealRoot';
@@ -267,8 +270,16 @@ function stillShowsOurReveal(label: RevealLabel | null | undefined): boolean {
   return text === riotId || text.startsWith(`${riotId} `) || text.startsWith(`${riotId}(`);
 }
 
+const clientNodes = new WeakMap<RevealLabel, RevealClientNode[]>();
+
+function readOriginalName(label: RevealLabel): string {
+  const nodes = clientNodes.get(label);
+  if (nodes) return nodes.map((node) => node.textContent || '').join('').trim();
+  return String(label.dataset?.[ORIGINAL_NAME_KEY] || '').trim();
+}
+
 function readShownName(label: RevealLabel): string {
-  if (stillShowsOurReveal(label)) return String(label.dataset[ORIGINAL_NAME_KEY] || '').trim();
+  if (stillShowsOurReveal(label)) return readOriginalName(label);
   return String(label.textContent || '').trim();
 }
 
@@ -302,7 +313,8 @@ function recordOriginals(label: RevealLabel, clientRewrote: boolean): void {
   const data = label.dataset;
   if (clientRewrote || data[ORIGINAL_NAME_KEY] === undefined) {
     data[ORIGINAL_NAME_KEY] = label.textContent || '';
-    data[ORIGINAL_HTML_KEY] = typeof label.innerHTML === 'string' ? label.innerHTML : '';
+    if (label.childNodes && label.childNodes.length > 0) clientNodes.set(label, Array.from(label.childNodes));
+    else clientNodes.delete(label);
   }
   if (data[ORIGINAL_STYLE_KEY] === undefined) {
     data[ORIGINAL_STYLE_KEY] = label.style?.cssText || '';
@@ -331,7 +343,7 @@ function applyLabel(doc: RevealDoc, label: RevealLabel, info: RevealSnapshotRow,
   label.setAttribute?.('data-drake-reveal-root', '1');
   label.dataset[ROOT_KEY] = '1';
   label.dataset[LOBBY_KEY] = lobbyKey;
-  const masked = String(label.dataset[ORIGINAL_NAME_KEY] || '').trim();
+  const masked = readOriginalName(label);
   if (masked && !isRealName(masked, info.riotId)) {
     label.setAttribute?.('title', masked);
   } else {
@@ -371,9 +383,10 @@ function applyLabel(doc: RevealDoc, label: RevealLabel, info: RevealSnapshotRow,
 
 function restoreLabel(label: RevealLabel): void {
   if (stillShowsOurReveal(label)) {
-    const html = label.dataset[ORIGINAL_HTML_KEY];
-    if (typeof label.innerHTML === 'string' && html) {
-      label.innerHTML = html;
+    const nodes = clientNodes.get(label);
+    if (nodes && label.append) {
+      label.textContent = '';
+      label.append(...nodes);
     } else {
       label.textContent = label.dataset[ORIGINAL_NAME_KEY] ?? '';
     }
@@ -385,7 +398,7 @@ function restoreLabel(label: RevealLabel): void {
   if (typeof title === 'string') label.setAttribute?.('title', title);
   else if (label.dataset[ORIGINAL_STYLE_KEY] !== undefined) label.removeAttribute?.('title');
   delete label.dataset[ORIGINAL_NAME_KEY];
-  delete label.dataset[ORIGINAL_HTML_KEY];
+  clientNodes.delete(label);
   delete label.dataset[ORIGINAL_STYLE_KEY];
   delete label.dataset[ORIGINAL_TITLE_KEY];
   delete label.dataset[ROOT_KEY];
@@ -518,7 +531,7 @@ export function makeTeamRevealDom({
 
   function readMaskedName(row: RevealSnapshotRow): string {
     const label = boundLabels.get(Number(row.cellId));
-    const masked = String(label?.dataset?.[ORIGINAL_NAME_KEY] || '').trim();
+    const masked = label ? readOriginalName(label) : '';
     return isRealName(masked, row.riotId) ? '' : masked;
   }
 
