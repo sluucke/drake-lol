@@ -32,12 +32,6 @@ export interface DodgeStep {
   run: () => Promise<DodgeResponseLike | null | undefined>;
 }
 
-export interface ChampSelectExitOptions {
-  attempts?: number;
-  delayMs?: number;
-  stableReads?: number;
-}
-
 export interface DodgeOptions {
   fetchImpl?: FetchLike;
   fallbackSteps?: DodgeStep[];
@@ -66,13 +60,10 @@ export const GAMEFLOW_SESSION_ROUTE = '/lol-gameflow/v1/session';
 export const GAMEFLOW_PHASE_ROUTE = '/lol-gameflow/v1/gameflow-phase';
 
 export const LCDS_DODGE_BODY = ['', 'teambuilder-draft', 'quitV2', '{}'];
-export const LCDS_DODGE_BODY_LEGACY = ['', 'teambuilder-draft', 'quitV2', ''];
 
 export const DODGE_POST_TIMEOUT_MS = 8000;
 export const DODGE_VERIFY_DELAY_MS = 400;
-export const DODGE_VERIFY_ATTEMPTS = 16;
-export const DODGE_VERIFY_INTERVAL_MS = 300;
-export const DODGE_VERIFY_STABLE_READS = 2;
+export const TIMER_PHASE_TIMEOUT_MS = 1000;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -171,24 +162,6 @@ export async function leftChampSelect(fetchImpl: FetchLike = fetch): Promise<boo
   return phase !== 'ChampSelect' && phase !== 'ReadyCheck';
 }
 
-export async function waitForChampSelectExit(fetchImpl: FetchLike = fetch, {
-  attempts = DODGE_VERIFY_ATTEMPTS,
-  delayMs = DODGE_VERIFY_INTERVAL_MS,
-  stableReads = DODGE_VERIFY_STABLE_READS,
-}: ChampSelectExitOptions = {}): Promise<boolean> {
-  let stable = 0;
-  for (let i = 0; i < attempts; i += 1) {
-    if (await leftChampSelect(fetchImpl)) {
-      stable += 1;
-      if (stable >= stableReads) return true;
-    } else {
-      stable = 0;
-    }
-    if (i < attempts - 1 && delayMs > 0) await sleep(delayMs);
-  }
-  return false;
-}
-
 export function postAccepted(res: DodgeResponseLike | null | undefined): boolean {
   return !res || res.ok !== false;
 }
@@ -280,7 +253,13 @@ export function makeDodge({
       let accepted = 0;
       let refused = 0;
       let tried = 0;
-      const timerPhase = await readTimerPhase(fetchImpl);
+      let timerPhase: string | null = null;
+      void withTimeout(readTimerPhase(fetchImpl), TIMER_PHASE_TIMEOUT_MS, 'timer phase timed out').then(
+        (value) => {
+          timerPhase = value;
+        },
+        () => {},
+      );
 
       const note = (attempt: number, step: string, status: number, hint: string, phase: string | null) => {
         trail = `attempt ${attempt}: ${step} HTTP ${status}${hint ? ` (${hint})` : ''}`;
@@ -312,19 +291,9 @@ export function makeDodge({
         let status = 0;
         let hint = '';
         let phase: string | null = null;
-        let posted = false;
+        let res: Response | null = null;
         try {
-          const res = await postWithAbort(fetchImpl, postTimeoutMs);
-          status = res.status || 0;
-          hint = await readResponseHint(res);
-          posted = true;
-          if (!postAccepted(res)) {
-            refused += 1;
-            reason = explain(status);
-          } else {
-            accepted += 1;
-            phase = await verify();
-          }
+          res = await postWithAbort(fetchImpl, postTimeoutMs);
         } catch (e) {
           const message = (e as Error).message;
           reason = message === 'post timed out' || message.toLowerCase().includes('abort')
@@ -333,7 +302,18 @@ export function makeDodge({
           onStatus(`attempt ${i}: team-builder ${reason}`);
           diag?.log('dodge', { attempt: i, step: 'team-builder', status: 0, hint: reason, phase: null, timerPhase });
         }
-        if (posted) note(i, 'team-builder', status || 200, hint, phase);
+        if (res) {
+          status = res.status || 0;
+          hint = await readResponseHint(res);
+          if (!postAccepted(res)) {
+            refused += 1;
+            reason = explain(status);
+          } else {
+            accepted += 1;
+            phase = await verify();
+          }
+          note(i, 'team-builder', status || 200, hint, phase);
+        }
         if (phase && phase !== 'ChampSelect') {
           return finish({ ok: true, detail: `left on attempt ${i}` });
         }
