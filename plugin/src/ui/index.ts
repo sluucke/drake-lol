@@ -13,6 +13,7 @@ import {
 import { makeStatus } from '../features/status';
 import { makeReveal } from '../features/reveal';
 import { makeDodge } from '../features/dodge';
+import { makeDiagnostics } from '../features/diagnostics';
 import { makeRestartUx } from '../features/restartUx';
 import { makeOpener } from '../features/openUrl';
 import { loadChampions } from '../features/champions';
@@ -180,6 +181,7 @@ export function startUI({
   const dodger = makeDodge({
     onStatus: (detail) => dodgeStatus(detail),
   });
+  const diag = overlayHost ? null : makeDiagnostics({ port: cfg.port, token: cfg.token });
   const restarter = makeRestartUx({ lcu });
   const opener = makeOpener({ port: cfg.port, token: cfg.token });
   const presence = makePresence({ lcu });
@@ -1000,7 +1002,7 @@ export function startUI({
     }
   }
 
-  return { ...ui, setReadyCheck, setChampSelect, setIdle, replaceSettings, toggleView, store, actions: legacyActions };
+  return { ...ui, setReadyCheck, setChampSelect, setIdle, replaceSettings, toggleView, store, actions: legacyActions, diag };
 }
 
 export type DrakeUI = ReturnType<typeof startUI>;

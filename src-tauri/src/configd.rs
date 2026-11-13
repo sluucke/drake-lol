@@ -585,6 +585,69 @@ async fn report_error(
     StatusCode::NO_CONTENT
 }
 
+const DEBUG_LOG_CAP: u64 = 2 * 1024 * 1024;
+
+#[derive(Deserialize)]
+pub struct DebugBody {
+    pub token: String,
+    #[serde(default)]
+    pub events: Vec<serde_json::Value>,
+}
+
+pub fn append_debug_events(
+    flag: &Path,
+    log: &Path,
+    events: &[serde_json::Value],
+    now_ms: u64,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    if events.is_empty() || !flag.exists() {
+        return Ok(());
+    }
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::metadata(log).map(|m| m.len() > DEBUG_LOG_CAP).unwrap_or(false) {
+        let mut rotated = log.as_os_str().to_owned();
+        rotated.push(".1");
+        let rotated = PathBuf::from(rotated);
+        let _ = std::fs::remove_file(&rotated);
+        std::fs::rename(log, &rotated)?;
+    }
+    let mut out = String::new();
+    for event in events {
+        let line = serde_json::json!({
+            "at": now_ms,
+            "kind": event.get("kind").cloned().unwrap_or(serde_json::Value::Null),
+            "data": event.get("data").cloned().unwrap_or(serde_json::Value::Null),
+        });
+        out.push_str(&line.to_string());
+        out.push('\n');
+    }
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    file.write_all(out.as_bytes())
+}
+
+async fn write_debug(
+    State(state): State<Arc<ConfigdState>>,
+    Json(body): Json<DebugBody>,
+) -> StatusCode {
+    if body.token != state.token {
+        return StatusCode::UNAUTHORIZED;
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let _ = append_debug_events(
+        &crate::paths::debug_flag_file(),
+        &crate::paths::debug_log_file(),
+        &body.events,
+        now_ms,
+    );
+    StatusCode::NO_CONTENT
+}
+
 /// A partial update. Every field optional so the UI can send only what the
 /// user actually changed, and a field nobody mentioned keeps its current value
 /// instead of silently snapping back to its default.
@@ -1062,6 +1125,7 @@ fn router(state: Arc<ConfigdState>) -> Router {
         .merge(overlay_pages)
         .route("/checkin", post(checkin))
         .route("/errors", post(report_error))
+        .route("/debug", post(write_debug))
         .route("/settings", post(put_settings))
         .route("/open-url", post(open_url))
         .route("/proxy", post(proxy_request))
@@ -2187,6 +2251,70 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(spoofed.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn debug_events_are_written_only_when_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let flag = tmp.path().join("debug");
+        let log = tmp.path().join("debug.log");
+        let events = vec![
+            serde_json::json!({"kind": "one", "data": {"a": 1}}),
+            serde_json::json!({"kind": "two", "data": {}}),
+        ];
+        append_debug_events(&flag, &log, &events, 1000).unwrap();
+        assert!(!log.exists());
+        std::fs::write(&flag, "").unwrap();
+        append_debug_events(&flag, &log, &events, 1234).unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        let lines: Vec<serde_json::Value> =
+            text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["kind"], "one");
+        assert_eq!(lines[0]["at"], 1234);
+        assert_eq!(lines[0]["data"]["a"], 1);
+        assert_eq!(lines[1]["kind"], "two");
+    }
+
+    #[test]
+    fn debug_log_rotates_past_its_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let flag = tmp.path().join("debug");
+        let log = tmp.path().join("debug.log");
+        std::fs::write(&flag, "").unwrap();
+        std::fs::write(&log, vec![b'x'; DEBUG_LOG_CAP as usize + 1]).unwrap();
+        let events = vec![serde_json::json!({"kind": "fresh", "data": {}})];
+        append_debug_events(&flag, &log, &events, 5).unwrap();
+        let rotated = tmp.path().join("debug.log.1");
+        assert!(rotated.exists());
+        assert!(std::fs::metadata(&rotated).unwrap().len() > DEBUG_LOG_CAP);
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        assert!(text.contains("\"fresh\""));
+    }
+
+    #[tokio::test]
+    async fn debug_route_needs_the_token() {
+        let state = Arc::new(ConfigdState::new_with_settings(48151, Settings::default(), "0.0.0"));
+        let token = state.token.clone();
+        let post = |body: String| {
+            Request::builder()
+                .method("POST")
+                .uri("/debug")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let wrong = router(state.clone())
+            .oneshot(post(r#"{"token":"nope","events":[]}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        let ok = router(state)
+            .oneshot(post(format!(r#"{{"token":"{token}","events":[]}}"#)))
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::NO_CONTENT);
     }
 
     #[tokio::test]
