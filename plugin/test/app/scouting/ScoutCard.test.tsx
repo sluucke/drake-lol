@@ -75,8 +75,8 @@ describe('ScoutCard', () => {
     expect(card.textContent).toContain('80%');
     expect(screen.getByText('3.25')).toBeTruthy();
     expect(screen.getByText('2W/1L')).toBeTruthy();
-    expect(screen.getByText('Ahri · 12g · 58%')).toBeTruthy();
-    expect(screen.getByText('Yasuo · 30g · 18W/12L · 60%')).toBeTruthy();
+    expect(screen.getByText('12g · 58%')).toBeTruthy();
+    expect(screen.getByText('30g · 18W/12L · 60%')).toBeTruthy();
     const games = card.querySelectorAll('.drk-scout-game');
     expect(games).toHaveLength(2);
     expect(games[0].className).toContain('is-win');
@@ -108,7 +108,7 @@ describe('ScoutCard', () => {
 
   it('shows no games for an unplayed pick', () => {
     render({ ...ROW, pickedGames: 0 });
-    expect(screen.getByText('Ahri · no games')).toBeTruthy();
+    expect(screen.getByText('no games')).toBeTruthy();
   });
 
   it('is translated', () => {
@@ -116,5 +116,27 @@ describe('ScoutCard', () => {
     expect(screen.getByText('Ouro II · 45 PDL')).toBeTruthy();
     expect(container.querySelector('.drk-wl .is-win')!.textContent).toBe('8V');
     expect(screen.getByRole('heading').textContent).toContain('(Você)');
+  });
+
+  it('shows the masked name under the Riot ID', () => {
+    render({ ...ROW, maskedName: 'Murk Wolf' });
+    expect(screen.getByText('as Murk Wolf')).toBeTruthy();
+  });
+
+  it('hides the masked line when it equals the Riot ID', () => {
+    const { container } = render({ ...ROW, maskedName: 'Me#TAG' });
+    expect(container.querySelector('.drk-scout-card__masked')).toBeNull();
+    expect(screen.queryByText('as Me#TAG')).toBeNull();
+  });
+
+  it('hides the masked line when absent', () => {
+    const { container } = render(ROW);
+    expect(container.querySelector('.drk-scout-card__masked')).toBeNull();
+  });
+
+  it('long Riot ID keeps its full name in the title', () => {
+    const long = 'AVeryLongSummonerNameIndeed#EUW1';
+    const { container } = render({ ...ROW, riotId: long });
+    expect(container.querySelector('.drk-scout-card__name')!.getAttribute('title')).toBe(long);
   });
 });

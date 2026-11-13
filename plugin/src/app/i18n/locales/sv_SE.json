@@ -530,6 +530,7 @@
         "RED": "Röd sida"
       },
       "you": "(Du)",
+      "maskedAs": "som {name}",
       "unknown": "Okänd",
       "unranked": "Unranked",
       "queues": {

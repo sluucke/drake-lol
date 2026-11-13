@@ -530,6 +530,7 @@
         "RED": "Red Side"
       },
       "you": "(You)",
+      "maskedAs": "as {name}",
       "unknown": "Unknown",
       "unranked": "Unranked",
       "queues": {

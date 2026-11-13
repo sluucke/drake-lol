@@ -101,6 +101,7 @@ export interface ScoutGame {
 export interface ScoutRow {
   cellId?: number;
   riotId?: string;
+  maskedName?: string;
   isLocalPlayer?: boolean;
   assignedPosition?: string;
   matchesPending?: boolean;

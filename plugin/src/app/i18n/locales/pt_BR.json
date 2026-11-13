@@ -530,6 +530,7 @@
         "RED": "Lado vermelho"
       },
       "you": "(Você)",
+      "maskedAs": "como {name}",
       "unknown": "Desconhecido",
       "unranked": "Sem elo",
       "queues": {

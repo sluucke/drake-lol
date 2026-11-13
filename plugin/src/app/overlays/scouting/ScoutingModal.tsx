@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useT } from '../../i18n/I18nProvider';
 import { useLegacyActions } from '../../shell/LegacyActions';
 import { useDrake } from '../../store/StoreContext';
@@ -53,7 +54,10 @@ export function ScoutingModal() {
       {!scouting ? (
         <BuildTab />
       ) : view.rows.length ? (
-        <div className="drk-scout__grid">
+        <div
+          className="drk-scout__grid"
+          style={{ '--drk-scout-cols': Math.min(5, view.rows.length) } as CSSProperties}
+        >
           {view.rows.map((row, index) => (
             <ScoutCard key={row.cellId ?? index} row={row} index={index} />
           ))}

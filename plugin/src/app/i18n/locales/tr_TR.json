@@ -530,6 +530,7 @@
         "RED": "Kırmızı Taraf"
       },
       "you": "(Sen)",
+      "maskedAs": "{name} olarak",
       "unknown": "Bilinmiyor",
       "unranked": "Derecesiz",
       "queues": {
