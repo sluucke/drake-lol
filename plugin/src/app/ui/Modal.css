@@ -1,6 +1,7 @@
 .drk-modal__backdrop {
   position: fixed;
   inset: 0;
+  z-index: 7;
   display: grid;
   place-items: center;
   background: rgba(1, 10, 19, 0.78);
