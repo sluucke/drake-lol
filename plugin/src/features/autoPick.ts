@@ -158,7 +158,11 @@ export function startChampSelectAutomation({
         return;
       }
       if (gen !== sessionGen || !lastSession) return;
-      await apply(session || lastSession);
+      if (!session) {
+        schedulePoll();
+        return;
+      }
+      await apply(session);
     }, CHAMP_SELECT_POLL_MS);
   }
 

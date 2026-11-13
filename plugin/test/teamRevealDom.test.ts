@@ -35,6 +35,17 @@ function makeRow(cellId: number, text: string) {
   };
 }
 
+interface FakeParent {
+  className: string;
+  parentElement: FakeParent | null;
+}
+
+function nest(...classNames: string[]): FakeParent {
+  let node: FakeParent | null = null;
+  for (const className of classNames) node = { className, parentElement: node };
+  return node as FakeParent;
+}
+
 class FakeEl {
   dataset: Dataset = {};
   className = '';
@@ -44,6 +55,7 @@ class FakeEl {
   text: string;
   htmlWrites: string[] = [];
   attrs = new Map<string, string>();
+  parentElement: FakeParent | null = null;
 
   constructor(
     public order: number,
@@ -1155,6 +1167,133 @@ describe('teamRevealDom', () => {
     await ctl.handleSession({ myTeam: [{ cellId: 0 }] });
 
     expect(spy.last().rows[0].maskedName).toBe('');
+    expect(a.getAttribute('title')).toBeNull();
+  });
+
+  it('still binds names when the champ select root has a bench-enabled class', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const root = nest('champ-select bench-enabled', 'party');
+    a.parentElement = { className: 'summoner', parentElement: root };
+    b.parentElement = { className: 'summoner', parentElement: root };
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1' },
+        { cellId: 1, riotId: 'Two#2' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+
+    expect(a.textContent).toBe('One#1');
+    expect(b.textContent).toBe('Two#2');
+  });
+
+  it('skips enemy labels when the ally labels cover every row', async () => {
+    const enemyA = new FakeEl(1, 'Enemy A');
+    const enemyB = new FakeEl(2, 'Enemy B');
+    const a = new FakeEl(3, 'Masked A');
+    const b = new FakeEl(4, 'Masked B');
+    enemyA.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'enemy-party') };
+    enemyB.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'enemy-party') };
+    a.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'ally-party') };
+    b.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'ally-party') };
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [enemyA, enemyB, a, b] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1' },
+        { cellId: 1, riotId: 'Two#2' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+
+    expect(enemyA.textContent).toBe('Enemy A');
+    expect(enemyB.textContent).toBe('Enemy B');
+    expect(a.textContent).toBe('One#1');
+    expect(b.textContent).toBe('Two#2');
+  });
+
+  it('restores a label with no original markup as text, not HTML', async () => {
+    class BareEl extends FakeEl {
+      override get innerHTML(): string {
+        return '';
+      }
+
+      override set innerHTML(value: string) {
+        this.htmlWrites.push(value);
+        this.kids = [];
+        this.text = value;
+      }
+    }
+    const a = new BareEl(1, 'Masked <i>A');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [{ cellId: 0, riotId: 'Real#1' }],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }] });
+    ctl.setEnabled(false);
+
+    expect(a.textContent).toBe('Masked <i>A');
+    expect(a.htmlWrites).toEqual([]);
+  });
+
+  it('scrubs stale lobby labels that reattach after the new lobby is already bound', async () => {
+    const oldA = new FakeEl(3, 'Old masked A');
+    const oldB = new FakeEl(4, 'Old masked B');
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    a.isConnected = false;
+    b.isConnected = false;
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b, oldA, oldB] });
+    const loadSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { cellId: 0, riotId: 'OldA#1' },
+        { cellId: 1, riotId: 'OldB#1' },
+      ])
+      .mockResolvedValueOnce([
+        { cellId: 0, riotId: 'NewA#2' },
+        { cellId: 1, riotId: 'NewB#2' },
+      ]);
+    const ctl = makeTeamRevealDom({ doc, subscribe: () => () => {}, loadSnapshot });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ gameId: 111, myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+    expect(oldA.textContent).toBe('OldA#1');
+
+    oldA.isConnected = false;
+    oldB.isConnected = false;
+    await ctl.handleSession(null);
+    a.isConnected = true;
+    b.isConnected = true;
+    const lobbyB = { gameId: 222, myTeam: [{ cellId: 0 }, { cellId: 1 }] };
+    await ctl.handleSession(lobbyB);
+    expect(a.textContent).toBe('NewA#2');
+    expect(b.textContent).toBe('NewB#2');
+
+    oldA.isConnected = true;
+    oldB.isConnected = true;
+    await ctl.handleSession(lobbyB);
+
+    expect(loadSnapshot).toHaveBeenCalledTimes(2);
+    expect(oldA.textContent).toBe('Old masked A');
+    expect(oldB.textContent).toBe('Old masked B');
+    expect(oldA.dataset.drakeLobby).toBeUndefined();
+    expect(a.textContent).toBe('NewA#2');
+    expect(b.textContent).toBe('NewB#2');
+    expect(a.dataset.drakeLobby).toBe('game:222');
   });
 
   it('logs how each cell was bound without names', async () => {

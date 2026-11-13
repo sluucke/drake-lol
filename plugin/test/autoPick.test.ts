@@ -588,6 +588,36 @@ describe('startChampSelectAutomation', () => {
     }
   });
 
+  it('an empty session poll does not re-send the last session', async () => {
+    vi.useFakeTimers();
+    try {
+      const onSession = vi.fn();
+      const getSession = vi.fn(async () => null);
+      const handlers = new Map<string, (payload: unknown) => void>();
+      startChampSelectAutomation({
+        getSettings: () => settings(),
+        champSelect: { commit: vi.fn() },
+        subscribe: (route, fn) => {
+          handlers.set(route, fn);
+          if (route === GAMEFLOW_PHASE_ROUTE) fn('ChampSelect');
+          return () => {};
+        },
+        getSession,
+        onSession,
+        setTimeoutImpl: setTimeout,
+        clearTimeoutImpl: clearTimeout,
+      });
+      await handlers.get(SESSION_ROUTE)!(session([act({ id: 5 })]));
+      onSession.mockClear();
+      await vi.advanceTimersByTimeAsync(1600);
+
+      expect(getSession.mock.calls.length).toBeGreaterThan(1);
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a failed session poll does not re-send the last session', async () => {
     vi.useFakeTimers();
     try {

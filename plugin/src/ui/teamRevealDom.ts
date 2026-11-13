@@ -58,7 +58,6 @@ export interface RevealLabel extends RevealDumpNode {
   getAttribute?(name: string): string | null;
   setAttribute?(name: string, value: string): void;
   removeAttribute?(name: string): void;
-  closest?(selectors: string): unknown;
   compareDocumentPosition?(other: RevealLabel): number;
   append?(...nodes: (RevealTextNode | string)[]): void;
 }
@@ -163,7 +162,8 @@ const LABEL_SELECTORS = [
   '.summoner-name',
   '[class*="summoner-name"]',
 ];
-const NOT_ALLY_SELECTOR = '[class*="enemy"], [class*="their-team"], [class*="bench"]';
+const NOT_ALLY_CLASS = /enemy|their-team|bench/;
+const NOT_ALLY_DEPTH = 4;
 const DUMP_DEPTH = 4;
 const DUMP_ANCESTOR_LIMIT = 8;
 
@@ -232,8 +232,25 @@ function readLabelNodes(doc: RevealDoc): RevealLabel[] {
   return inDocumentOrder(out);
 }
 
-function readAllyLabels(doc: RevealDoc): RevealLabel[] {
-  return readLabelNodes(doc).filter((node) => !node.closest?.(NOT_ALLY_SELECTOR));
+function sitsOutsideAllyList(label: RevealLabel): boolean {
+  let node = label.parentElement ?? null;
+  for (let depth = 0; node && depth < NOT_ALLY_DEPTH; depth += 1) {
+    if (typeof node.className === 'string' && NOT_ALLY_CLASS.test(node.className)) return true;
+    node = node.parentElement ?? null;
+  }
+  return false;
+}
+
+function readAllyLabels(doc: RevealDoc, minCount: number): RevealLabel[] {
+  const all = readLabelNodes(doc);
+  const allies = all.filter((node) => !sitsOutsideAllyList(node));
+  return allies.length < minCount ? all : allies;
+}
+
+function isRealName(text: string, riotId: string | undefined): boolean {
+  const lower = text.trim().toLowerCase();
+  const id = String(riotId || '').trim().toLowerCase();
+  return lower === id || lower === (id.split('#')[0] || '');
 }
 
 function isApplied(label: RevealLabel | null | undefined): boolean {
@@ -315,7 +332,13 @@ function applyLabel(doc: RevealDoc, label: RevealLabel, info: RevealSnapshotRow,
   label.dataset[ROOT_KEY] = '1';
   label.dataset[LOBBY_KEY] = lobbyKey;
   const masked = String(label.dataset[ORIGINAL_NAME_KEY] || '').trim();
-  if (masked) label.setAttribute?.('title', masked);
+  if (masked && !isRealName(masked, info.riotId)) {
+    label.setAttribute?.('title', masked);
+  } else {
+    const title = label.dataset[ORIGINAL_TITLE_KEY];
+    if (typeof title === 'string') label.setAttribute?.('title', title);
+    else label.removeAttribute?.('title');
+  }
   const name = makeSpan(doc, 'drake-reveal-name', info.riotId, '');
   if (name && label.append) {
     const parts: RevealSpan[] = [name];
@@ -348,8 +371,9 @@ function applyLabel(doc: RevealDoc, label: RevealLabel, info: RevealSnapshotRow,
 
 function restoreLabel(label: RevealLabel): void {
   if (stillShowsOurReveal(label)) {
-    if (typeof label.innerHTML === 'string') {
-      label.innerHTML = label.dataset[ORIGINAL_HTML_KEY] || label.dataset[ORIGINAL_NAME_KEY] || '';
+    const html = label.dataset[ORIGINAL_HTML_KEY];
+    if (typeof label.innerHTML === 'string' && html) {
+      label.innerHTML = html;
     } else {
       label.textContent = label.dataset[ORIGINAL_NAME_KEY] ?? '';
     }
@@ -495,10 +519,7 @@ export function makeTeamRevealDom({
   function readMaskedName(row: RevealSnapshotRow): string {
     const label = boundLabels.get(Number(row.cellId));
     const masked = String(label?.dataset?.[ORIGINAL_NAME_KEY] || '').trim();
-    const riotId = String(row.riotId || '').trim().toLowerCase();
-    const lower = masked.toLowerCase();
-    if (lower === riotId || lower === (riotId.split('#')[0] || '')) return '';
-    return masked;
+    return isRealName(masked, row.riotId) ? '' : masked;
   }
 
   function stopRevealLoad() {
@@ -783,7 +804,7 @@ export function makeTeamRevealDom({
   function applyRows(rows: RevealSnapshotRow[]) {
     if (!revealLobby) revealLobby = `local:${(localLobbySeq += 1)}`;
     const stale = scrubStaleLabels();
-    const allyLabels = readAllyLabels(doc);
+    const allyLabels = readAllyLabels(doc, rows.filter((row) => row?.riotId).length);
     const { bindings, cellRows } = bindRows(rows, allyLabels);
 
     const next = new Map<number, RevealLabel>();
