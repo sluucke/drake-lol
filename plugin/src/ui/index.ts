@@ -591,6 +591,7 @@ export function startUI({
     store.getState().setBuild(panel.getSnapshot());
     const reveal = makeTeamRevealDom({
       publishView: (view) => store.getState().setTeamReveal(view),
+      diag,
       doc: document,
       subscribe: subscribeImpl,
       lcu,

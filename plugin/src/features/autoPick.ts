@@ -118,6 +118,7 @@ export function startChampSelectAutomation({
   let pollId: TimerHandle | 0 = 0;
   let applying = false;
   let inChampSelect = false;
+  let sessionGen = 0;
   let stopPhase: Unsubscribe | null = null;
   let stopSession: Unsubscribe | null = null;
 
@@ -145,15 +146,19 @@ export function startChampSelectAutomation({
   function schedulePoll() {
     stopPoll();
     if (typeof getSession !== 'function') return;
+    const gen = sessionGen;
     pollId = setTimeoutImpl(async () => {
       pollId = 0;
       if (!lastSession) return;
+      let session: unknown;
       try {
-        const session = await getSession();
-        await apply(session || lastSession);
+        session = await getSession();
       } catch {
-        await apply(lastSession);
+        if (gen === sessionGen && lastSession) schedulePoll();
+        return;
       }
+      if (gen !== sessionGen || !lastSession) return;
+      await apply(session || lastSession);
     }, CHAMP_SELECT_POLL_MS);
   }
 
@@ -162,6 +167,7 @@ export function startChampSelectAutomation({
     lastSession = session;
     if (onSession) onSession(session);
     if (!session) {
+      sessionGen += 1;
       pending = null;
       echoed = false;
       skipped = new Set();
@@ -279,6 +285,7 @@ export function startChampSelectAutomation({
       if (inChampSelect) apply(lastSession);
     },
     stop: () => {
+      sessionGen += 1;
       pending = null;
       echoed = false;
       lastSession = null;
