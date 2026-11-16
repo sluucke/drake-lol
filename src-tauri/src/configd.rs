@@ -401,6 +401,7 @@ pub struct ConfigdState {
     update_cache: Mutex<Option<(Instant, crate::update::UpdateStatus)>>,
     persist: Mutex<Persist>,
     update_busy: Mutex<bool>,
+    relaunch_busy: std::sync::atomic::AtomicBool,
     pub overlay: Mutex<OverlayBridge>,
 }
 
@@ -412,6 +413,17 @@ impl ConfigdState {
         }
         *busy = true;
         true
+    }
+
+    pub fn try_begin_relaunch(&self) -> bool {
+        !self
+            .relaunch_busy
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn end_relaunch(&self) {
+        self.relaunch_busy
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn end_update(&self) {
@@ -442,6 +454,7 @@ impl ConfigdState {
             update_cache: Mutex::new(None),
             persist: Mutex::new(Box::new(save)),
             update_busy: Mutex::new(false),
+            relaunch_busy: std::sync::atomic::AtomicBool::new(false),
             overlay: Mutex::new(OverlayBridge::default()),
         }
     }
@@ -646,6 +659,31 @@ async fn write_debug(
         now_ms,
     );
     StatusCode::NO_CONTENT
+}
+
+#[derive(Deserialize)]
+pub struct RelaunchBody {
+    pub token: String,
+}
+
+async fn relaunch_league(
+    State(state): State<Arc<ConfigdState>>,
+    Json(body): Json<RelaunchBody>,
+) -> StatusCode {
+    if body.token != state.token {
+        return StatusCode::UNAUTHORIZED;
+    }
+    if state.try_begin_relaunch() {
+        #[cfg(not(test))]
+        {
+            let state = state.clone();
+            tokio::spawn(async move {
+                crate::lcu::relaunch_after_close().await;
+                state.end_relaunch();
+            });
+        }
+    }
+    StatusCode::ACCEPTED
 }
 
 /// A partial update. Every field optional so the UI can send only what the
@@ -1126,6 +1164,7 @@ fn router(state: Arc<ConfigdState>) -> Router {
         .route("/checkin", post(checkin))
         .route("/errors", post(report_error))
         .route("/debug", post(write_debug))
+        .route("/league/relaunch", post(relaunch_league))
         .route("/settings", post(put_settings))
         .route("/open-url", post(open_url))
         .route("/proxy", post(proxy_request))
@@ -2315,6 +2354,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ok.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn relaunch_route_needs_the_token_and_ignores_repeats() {
+        let state = Arc::new(ConfigdState::new_with_settings(48151, Settings::default(), "0.0.0"));
+        let token = state.token.clone();
+        let post = |body: String| {
+            Request::builder()
+                .method("POST")
+                .uri("/league/relaunch")
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let wrong = router(state.clone())
+            .oneshot(post(r#"{"token":"nope"}"#.into()))
+            .await
+            .unwrap();
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        for _ in 0..2 {
+            let ok = router(state.clone())
+                .oneshot(post(format!(r#"{{"token":"{token}"}}"#)))
+                .await
+                .unwrap();
+            assert_eq!(ok.status(), StatusCode::ACCEPTED);
+        }
     }
 
     #[tokio::test]
