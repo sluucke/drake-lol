@@ -182,7 +182,20 @@ export function startUI({
   let dodgeResetTimer: number | null = null;
   let say = (text: string | undefined, good: boolean) => console.log(TAG, text, good ? 'ok' : 'err');
   const diag = overlayHost ? null : makeDiagnostics({ port: cfg.port, token: cfg.token });
+  const relaunch = async (): Promise<boolean> => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cfg.port}/league/relaunch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: cfg.token }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
   const dodger = makeDodge({
+    relaunch,
     onStatus: (detail) => dodgeStatus(detail),
     ...(diag ? { diag } : {}),
   });
