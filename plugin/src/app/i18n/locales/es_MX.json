@@ -292,6 +292,20 @@
     "retry": "Intentar de nuevo"
   },
   "whatsNew": {
+    "v0_4_7": [
+      {
+        "title": "Scouting del equipo en una fila",
+        "body": "Las cinco tarjetas de scouting ahora caben lado a lado, más altas y fáciles de leer. Solo aparece una segunda fila cuando la sala tiene más de cinco jugadores."
+      },
+      {
+        "title": "Mira quién está detrás del nombre oculto",
+        "body": "En salas con nombres ocultos, tus aliados muestran su Riot ID y el nombre oculto aparece en la línea de abajo. Las tarjetas de scouting también lo muestran, y los nombres siguen en el jugador correcto después de un dodge."
+      },
+      {
+        "title": "Dodge en clasificatoria",
+        "body": "En clasificatoria y flex, Dodge cierra el cliente, que es la única forma de salir, y Drake vuelve a abrir League por ti. La penalización normal de dodge sigue aplicando. El botón ahora también queda debajo de la ventana de Drake."
+      }
+    ],
     "v0_4_6": [
       {
         "title": "Desencantar en masa",
