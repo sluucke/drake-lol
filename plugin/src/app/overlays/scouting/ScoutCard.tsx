@@ -24,10 +24,8 @@ function RankBlock({ label, rank }: RankBlockProps) {
   return (
     <div className="drk-scout-rank">
       <img className="drk-scout-rank__icon" src={RANK_ICON_BY_TIER[tier] || RANK_ICONS.UNRANKED} alt="" />
-      <div className="drk-scout-rank__meta">
-        <span className="drk-scout-rank__queue">{label}</span>
-        <span className="drk-scout-rank__tier">{formatRank(rank, t)}</span>
-      </div>
+      <span className="drk-scout-rank__queue">{label}</span>
+      <span className="drk-scout-rank__tier">{formatRank(rank, t)}</span>
     </div>
   );
 }
@@ -59,8 +57,11 @@ function ChampChip({ id, name, detail }: ChampChipProps) {
   const t = useT();
   return (
     <span className="drk-scout-champ">
-      <img className="drk-scout-champ__icon" src={iconUrl(id)} alt="" />
-      <span>{[name || t('overlays.scouting.unknown'), detail].filter(Boolean).join(' · ')}</span>
+      <span className="drk-scout-champ__line">
+        <img className="drk-scout-champ__icon" src={iconUrl(id)} alt="" />
+        <span className="drk-scout-champ__name">{name || t('overlays.scouting.unknown')}</span>
+      </span>
+      {detail && <span className="drk-scout-champ__detail">{detail}</span>}
     </span>
   );
 }
@@ -122,6 +123,7 @@ export function ScoutCard({ row, index = 0 }: ScoutCardProps) {
   const position = String(row.assignedPosition || '').toUpperCase();
   const roleIcon = position ? roleIconUrl(position) : '';
   const roleName = ROLE_KEYS.has(position) ? t(`roles.${position}`) : roleLabel(position);
+  const showMasked = !!row.maskedName && row.maskedName !== row.riotId;
   const skel = <Skeleton width={88} />;
   const wl = (w: number | undefined, l: number | undefined) => `${t('overlays.scouting.winsShort', { count: w || 0 })}/${t('overlays.scouting.lossesShort', { count: l || 0 })}`;
   const games = (count: number) => t('overlays.scouting.games', { count });
@@ -153,11 +155,16 @@ export function ScoutCard({ row, index = 0 }: ScoutCardProps) {
     >
       <header className="drk-scout-card__head">
         {roleIcon && <img className="drk-scout-card__role" src={roleIcon} alt="" title={roleName} />}
-        <h3 className="drk-scout-card__name">
+        <h3 className="drk-scout-card__name" title={row.riotId || undefined}>
           {row.riotId || t('overlays.scouting.unknown')}
-          {row.isLocalPlayer && <span className="drk-scout-card__you">{` ${t('overlays.scouting.you')}`}</span>}
         </h3>
+        {row.isLocalPlayer && <span className="drk-scout-card__you">{t('overlays.scouting.you')}</span>}
       </header>
+      {showMasked && (
+        <p className="drk-scout-card__masked" title={row.maskedName}>
+          {t('overlays.scouting.maskedAs', { name: row.maskedName })}
+        </p>
+      )}
       <div className="drk-scout-card__ranks">
         <RankBlock label={t('overlays.scouting.queues.solo')} rank={row.soloRank} />
         <RankBlock label={t('overlays.scouting.queues.flex')} rank={row.flexRank} />

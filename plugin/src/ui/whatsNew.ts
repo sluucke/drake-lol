@@ -21,6 +21,26 @@ export interface WhatsNewHistory<E extends VersionedEntry = WhatsNewEntry> {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '0.4.7',
+    items: [
+      {
+        title: 'Team scouting fits on one row',
+        highlight: true,
+        body: 'The five scouting cards now fit side by side, taller and easier to read. A second row only appears when the lobby has more than five players.',
+      },
+      {
+        title: 'See who is behind a hidden name',
+        highlight: true,
+        body: 'In lobbies with hidden names, your teammates show their Riot ID and the hidden name sits on the line under it. Scouting cards show it too, and names stay on the right player after a dodge.',
+      },
+      {
+        title: 'Dodge in ranked',
+        highlight: true,
+        body: 'In ranked and flex, Dodge closes the client, which is the only way to leave, and Drake opens League again for you. The usual dodge penalty still applies. The button also stays under the Drake window now.',
+      },
+    ],
+  },
+  {
     version: '0.4.6',
     items: [
       {

@@ -1,6 +1,7 @@
 .drk-panel {
   position: fixed;
   inset: 0;
+  z-index: 7;
   display: grid;
   place-items: center;
   background:

@@ -18,7 +18,7 @@ const SAMPLE_SIZES = [20, 50, 100];
 const CONCURRENCIES = [1, 2, 3, 5];
 const POOLS = ['ranked_both', 'current_queue', 'any'];
 
-const DODGE_LABELS: Record<DodgeStatus, string> = { idle: 'dodgeButton', busy: 'dodging', done: 'dodged', failed: 'dodgeFailed' };
+const DODGE_LABELS: Record<DodgeStatus, string> = { idle: 'dodgeButton', busy: 'dodging', pending: 'dodgePending', done: 'dodged', failed: 'dodgeFailed' };
 
 export interface RevealSelectProps<V extends string | number> {
   label: string;
@@ -89,7 +89,7 @@ export function QueueScreen() {
       setDodge('idle');
       return;
     }
-    setDodge(result?.ok ? 'done' : 'failed');
+    setDodge(result?.ok ? 'done' : result?.pending ? 'pending' : 'failed');
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => setDodge('idle'), 2500);
   }

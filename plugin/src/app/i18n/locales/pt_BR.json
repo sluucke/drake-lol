@@ -115,6 +115,9 @@
       "dodging": "Saindo…",
       "dodged": "Saiu!",
       "dodgeFailed": "Falhou",
+      "dodgePending": "Saindo…",
+      "dodgePendingLine": "Ainda saindo da seleção de campeões. Confira o cliente.",
+      "dodgeFailedLine": "Não foi possível sair da seleção de campeões.",
       "mapSide": "Mostrar o lado do mapa na seleção de campeões",
       "muteAll": "Silenciar aliados automaticamente na seleção de campeões",
       "autoMessage": "Enviar mensagem automática ao conectar no chat",
@@ -289,6 +292,20 @@
     "retry": "Tentar de novo"
   },
   "whatsNew": {
+    "v0_4_7": [
+      {
+        "title": "Scouting do time em uma linha",
+        "body": "Os cinco cards de scouting agora cabem lado a lado, mais altos e fáceis de ler. Uma segunda linha só aparece quando o lobby tem mais de cinco jogadores."
+      },
+      {
+        "title": "Veja quem está por trás do nome oculto",
+        "body": "Em lobbies com nomes ocultos, seus aliados mostram o Riot ID e o nome oculto fica na linha de baixo. Os cards de scouting também mostram, e os nomes continuam no jogador certo depois de um dodge."
+      },
+      {
+        "title": "Dodge na ranqueada",
+        "body": "Na ranqueada e na flex, o Dodge fecha o cliente, que é o único jeito de sair, e o Drake abre o League de novo para você. A penalidade normal de dodge continua valendo. O botão agora também fica por baixo da janela do Drake."
+      }
+    ],
     "v0_4_6": [
       {
         "title": "Desencantar em massa",
@@ -530,6 +547,7 @@
         "RED": "Lado vermelho"
       },
       "you": "(Você)",
+      "maskedAs": "como {name}",
       "unknown": "Desconhecido",
       "unranked": "Sem elo",
       "queues": {

@@ -52,6 +52,61 @@ pub fn install_dir() -> Option<PathBuf> {
     client_ux_exe_path().and_then(|p| p.parent().map(|d| d.to_path_buf()))
 }
 
+const RIOT_CLIENT_KEYS: [&str; 3] = ["rc_default", "rc_live", "rc_beta"];
+const RIOT_CLIENT_FALLBACK: &str = r"C:\Riot Games\Riot Client\RiotClientServices.exe";
+
+pub fn riot_client_path(installs_json: &str) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_str(installs_json).ok()?;
+    RIOT_CLIENT_KEYS
+        .iter()
+        .filter_map(|key| value.get(key).and_then(|v| v.as_str()))
+        .find(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+fn locate_riot_client() -> Option<PathBuf> {
+    let from_installs = std::env::var_os("PROGRAMDATA")
+        .map(|dir| {
+            PathBuf::from(dir)
+                .join("Riot Games")
+                .join("RiotClientInstalls.json")
+        })
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|raw| riot_client_path(&raw))
+        .filter(|path| path.exists());
+    from_installs.or_else(|| {
+        let fallback = PathBuf::from(RIOT_CLIENT_FALLBACK);
+        fallback.exists().then_some(fallback)
+    })
+}
+
+pub async fn relaunch_after_close() {
+    use std::time::Duration;
+    let mut closed = false;
+    for _ in 0..180 {
+        if !tokio::task::spawn_blocking(client_running).await.unwrap_or(true) {
+            closed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    if !closed {
+        crate::analytics::log_error("relaunch", "the League client never closed");
+        return;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let Some(path) = locate_riot_client() else {
+        crate::analytics::log_error("relaunch", "could not find RiotClientServices.exe");
+        return;
+    };
+    if let Err(e) = std::process::Command::new(&path)
+        .args(["--launch-product=league_of_legends", "--launch-patchline=live"])
+        .spawn()
+    {
+        crate::analytics::log_error("relaunch", format!("could not start the Riot Client: {e}"));
+    }
+}
+
 fn lockfile_path(install_dir: &Path) -> PathBuf {
     install_dir.join("lockfile")
 }
@@ -149,6 +204,22 @@ pub async fn request_raw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn riot_client_path_prefers_default_then_live_then_beta() {
+        let json = r#"{"rc_live":"C:/live/RiotClientServices.exe","rc_beta":"C:/beta/RiotClientServices.exe"}"#;
+        assert_eq!(riot_client_path(json), Some(PathBuf::from("C:/live/RiotClientServices.exe")));
+        let both = r#"{"rc_default":"C:/d/RiotClientServices.exe","rc_live":"C:/live/RiotClientServices.exe"}"#;
+        assert_eq!(riot_client_path(both), Some(PathBuf::from("C:/d/RiotClientServices.exe")));
+    }
+
+    #[test]
+    fn riot_client_path_handles_missing_keys_and_garbage() {
+        assert_eq!(riot_client_path(r#"{"other":"x"}"#), None);
+        assert_eq!(riot_client_path(r#"{"rc_default":5}"#), None);
+        assert_eq!(riot_client_path("not json"), None);
+        assert_eq!(riot_client_path(""), None);
+    }
 
     #[test]
     fn parses_a_well_formed_lockfile() {

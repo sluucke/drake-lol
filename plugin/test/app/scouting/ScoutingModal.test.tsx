@@ -37,6 +37,22 @@ describe('ScoutingModal', () => {
     expect(within(dialog).getByRole('tab', { name: 'Team Scouting' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('five rows render in one row', () => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({ cellId: i, riotId: `P${i}#T`, matchesPending: false, recentGames: [] }));
+    const { portalTarget } = setup({ rows });
+    const grid = portalTarget.querySelector<HTMLElement>('.drk-scout__grid')!;
+    expect(grid.style.getPropertyValue('--drk-scout-cols')).toBe('5');
+    expect(grid.querySelectorAll('.drk-scout-card')).toHaveLength(5);
+  });
+
+  it('six rows wrap to a second line', () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({ cellId: i, riotId: `P${i}#T`, matchesPending: false, recentGames: [] }));
+    const { portalTarget } = setup({ rows });
+    const grid = portalTarget.querySelector<HTMLElement>('.drk-scout__grid')!;
+    expect(grid.style.getPropertyValue('--drk-scout-cols')).toBe('5');
+    expect(grid.querySelectorAll('.drk-scout-card')).toHaveLength(6);
+  });
+
   it('shows the empty state', () => {
     const { portalTarget } = setup({ rows: [] });
     expect(within(portalTarget).getByText('No team scouting data available')).toBeTruthy();

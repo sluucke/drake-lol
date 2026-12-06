@@ -1,5 +1,6 @@
 import type { FetchLike } from '../lcu';
 import { SESSION_ROUTE } from './champSelect';
+import type { DiagLog } from './diagnostics';
 
 export interface DodgeResponseLike {
   ok?: boolean;
@@ -8,46 +9,20 @@ export interface DodgeResponseLike {
   json?: () => Promise<unknown>;
 }
 
-export interface GameDodge {
-  state?: string;
-  dodgeIds?: unknown[];
-  phase?: string;
-}
-
-export interface GameflowSession {
-  phase?: string;
-  gameDodge?: GameDodge | null;
-}
-
-export interface GameflowDodgeBody {
-  dodgeData: GameDodge;
-  state: string;
-  dodgeIds: unknown[];
-  phase: string;
-}
-
-export interface DodgeStep {
-  name: string;
-  run: () => Promise<DodgeResponseLike | null | undefined>;
-}
-
-export interface ChampSelectExitOptions {
-  attempts?: number;
-  delayMs?: number;
-  stableReads?: number;
-}
-
 export interface DodgeOptions {
   fetchImpl?: FetchLike;
-  steps?: DodgeStep[];
+  relaunch?: () => Promise<boolean>;
   attempts?: number;
   delayMs?: number;
   postTimeoutMs?: number;
+  verifyDelayMs?: number;
+  diag?: DiagLog;
   onStatus?: (detail: string) => void;
 }
 
 export interface DodgeResult {
   ok: boolean;
+  pending?: boolean;
   detail?: string;
   reason?: string;
 }
@@ -57,18 +32,15 @@ export interface Dodge {
 }
 
 export const TEAM_BUILDER_QUIT_ROUTE = '/lol-lobby-team-builder/champ-select/v1/session/quit';
-export const GAMEFLOW_DODGE_ROUTE = '/lol-gameflow/v1/session/dodge';
-export const GAMEFLOW_SESSION_ROUTE = '/lol-gameflow/v1/session';
+export const PROCESS_QUIT_ROUTE = '/process-control/v1/process/quit';
 export const GAMEFLOW_PHASE_ROUTE = '/lol-gameflow/v1/gameflow-phase';
 
-export const LCDS_DODGE_BODY = ['', 'teambuilder-draft', 'quitV2', '{}'];
-export const LCDS_DODGE_BODY_LEGACY = ['', 'teambuilder-draft', 'quitV2', ''];
+const QUIT_NOT_ALLOWED = /does not allow quit/i;
 
-export const DODGE_POST_TIMEOUT_MS = 4000;
+export const RELAUNCH_TIMEOUT_MS = 2000;
+export const DODGE_POST_TIMEOUT_MS = 8000;
 export const DODGE_VERIFY_DELAY_MS = 400;
-export const DODGE_VERIFY_ATTEMPTS = 16;
-export const DODGE_VERIFY_INTERVAL_MS = 300;
-export const DODGE_VERIFY_STABLE_READS = 2;
+export const TIMER_PHASE_TIMEOUT_MS = 1000;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -90,17 +62,6 @@ export function withTimeout<T>(promise: T | PromiseLike<T>, ms: number, message 
 
 export const DODGE_ATTEMPTS = 5;
 const DEFAULT_DELAY_MS = 250;
-
-export function lcdsDodgeRoute(body: string[] = LCDS_DODGE_BODY): string {
-  const params = new URLSearchParams({
-    destination: 'lcdsServiceProxy',
-    method: 'call',
-    args: JSON.stringify(body),
-  });
-  return `/lol-login/v1/session/invoke?${params.toString()}`;
-}
-
-export const DODGE_ROUTE = lcdsDodgeRoute();
 
 function explain(status: number): string {
   if (status === 404 || status === 400) {
@@ -139,50 +100,11 @@ export async function readGameflowPhase(fetchImpl: FetchLike = fetch): Promise<s
   }
 }
 
-export async function readGameflowSession(fetchImpl: FetchLike = fetch): Promise<GameflowSession | null> {
-  try {
-    const res = await fetchImpl(GAMEFLOW_SESSION_ROUTE);
-    if (!res.ok) return null;
-    return (await readJson(res)) as GameflowSession | null;
-  } catch {
-    return null;
-  }
-}
-
-export function buildGameflowDodgeBody(session: GameflowSession | null | undefined): GameflowDodgeBody | null {
-  const dodge = session?.gameDodge;
-  if (!dodge || typeof dodge !== 'object') return null;
-  return {
-    dodgeData: dodge,
-    state: dodge.state ?? 'Invalid',
-    dodgeIds: dodge.dodgeIds ?? [],
-    phase: session?.phase ?? dodge.phase ?? 'ChampSelect',
-  };
-}
-
 export async function leftChampSelect(fetchImpl: FetchLike = fetch): Promise<boolean> {
   if (await hasChampSelectSession(fetchImpl)) return false;
   const phase = await readGameflowPhase(fetchImpl);
   if (!phase) return true;
   return phase !== 'ChampSelect' && phase !== 'ReadyCheck';
-}
-
-export async function waitForChampSelectExit(fetchImpl: FetchLike = fetch, {
-  attempts = DODGE_VERIFY_ATTEMPTS,
-  delayMs = DODGE_VERIFY_INTERVAL_MS,
-  stableReads = DODGE_VERIFY_STABLE_READS,
-}: ChampSelectExitOptions = {}): Promise<boolean> {
-  let stable = 0;
-  for (let i = 0; i < attempts; i += 1) {
-    if (await leftChampSelect(fetchImpl)) {
-      stable += 1;
-      if (stable >= stableReads) return true;
-    } else {
-      stable = 0;
-    }
-    if (i < attempts - 1 && delayMs > 0) await sleep(delayMs);
-  }
-  return false;
 }
 
 export function postAccepted(res: DodgeResponseLike | null | undefined): boolean {
@@ -200,108 +122,151 @@ export async function readResponseHint(res: DodgeResponseLike | null | undefined
   }
 }
 
-export function postTeamBuilderQuit(fetchImpl: FetchLike = fetch): Promise<Response> {
-  return fetchImpl(TEAM_BUILDER_QUIT_ROUTE, { method: 'POST' });
+export function postProcessQuit(fetchImpl: FetchLike = fetch, signal?: AbortSignal): Promise<Response> {
+  return fetchImpl(PROCESS_QUIT_ROUTE, signal ? { method: 'POST', signal } : { method: 'POST' });
 }
 
-export function postLcdsDodge(fetchImpl: FetchLike = fetch, body: string[] = LCDS_DODGE_BODY): Promise<Response> {
-  return fetchImpl(lcdsDodgeRoute(body), {
-    method: 'POST',
-    body: JSON.stringify(body),
+export function postTeamBuilderQuit(fetchImpl: FetchLike = fetch, signal?: AbortSignal): Promise<Response> {
+  return fetchImpl(TEAM_BUILDER_QUIT_ROUTE, signal ? { method: 'POST', signal } : { method: 'POST' });
+}
+
+export async function readTimerPhase(fetchImpl: FetchLike = fetch): Promise<string | null> {
+  try {
+    const res = await fetchImpl(SESSION_ROUTE);
+    if (!res.ok) return null;
+    const body = (await readJson(res)) as { timer?: { phase?: unknown } } | null;
+    const phase = body?.timer?.phase;
+    return typeof phase === 'string' ? phase : null;
+  } catch {
+    return null;
+  }
+}
+
+function postWithAbort(
+  fetchImpl: FetchLike,
+  ms: number,
+  send: (fetchImpl: FetchLike, signal?: AbortSignal) => Promise<Response> = postTeamBuilderQuit,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return withTimeout(send(fetchImpl, controller.signal), ms, 'post timed out').finally(() => {
+    clearTimeout(timer);
   });
-}
-
-export async function postGameflowDodge(fetchImpl: FetchLike = fetch): Promise<Response | null> {
-  const session = await readGameflowSession(fetchImpl);
-  const payload = buildGameflowDodgeBody(session);
-  if (!payload) return null;
-  return fetchImpl(GAMEFLOW_DODGE_ROUTE, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-}
-
-export function dodgeSteps(fetchImpl: FetchLike = fetch): DodgeStep[] {
-  return [
-    {
-      name: 'team-builder',
-      run: () => postTeamBuilderQuit(fetchImpl),
-    },
-    {
-      name: 'lcds',
-      run: () => postLcdsDodge(fetchImpl, LCDS_DODGE_BODY),
-    },
-    {
-      name: 'gameflow',
-      run: async () => {
-        const res = await postGameflowDodge(fetchImpl);
-        if (res) return res;
-        return { ok: false, status: 400 };
-      },
-    },
-    {
-      name: 'lcds-legacy',
-      run: () => postLcdsDodge(fetchImpl, LCDS_DODGE_BODY_LEGACY),
-    },
-  ];
 }
 
 export function makeDodge({
   fetchImpl = fetch,
-  steps = dodgeSteps(fetchImpl),
+  relaunch,
   attempts = DODGE_ATTEMPTS,
   delayMs = DEFAULT_DELAY_MS,
   postTimeoutMs = DODGE_POST_TIMEOUT_MS,
+  verifyDelayMs = DODGE_VERIFY_DELAY_MS,
+  diag,
   onStatus = () => {},
 }: DodgeOptions): Dodge {
   return {
     async dodge(): Promise<DodgeResult> {
       let reason = 'still in champ select';
+      let trail = '';
+      let accepted = 0;
+      let tried = 0;
+      let timerPhase: string | null = null;
+      void withTimeout(readTimerPhase(fetchImpl), TIMER_PHASE_TIMEOUT_MS, 'timer phase timed out').then(
+        (value) => {
+          timerPhase = value;
+        },
+        () => {},
+      );
 
-      for (let i = 0; i < attempts; i += 1) {
-        let accepted = false;
-        for (const step of steps) {
+      const note = (attempt: number, step: string, status: number, hint: string, phase: string | null) => {
+        trail = `attempt ${attempt}: ${step} HTTP ${status}${hint ? ` (${hint})` : ''}`;
+        onStatus(trail);
+        diag?.log('dodge', { attempt, step, status, hint, phase, timerPhase });
+      };
+
+      const verify = async (): Promise<string | null> => {
+        if (verifyDelayMs > 0) await sleep(verifyDelayMs);
+        return readGameflowPhase(fetchImpl);
+      };
+
+      const finish = (result: DodgeResult): DodgeResult => {
+        diag?.log('dodge', {
+          attempt: tried,
+          step: 'result',
+          ok: result.ok,
+          pending: result.pending === true,
+          reason: result.reason ?? null,
+          timerPhase,
+        });
+        return result;
+      };
+
+      const closeClient = async (): Promise<DodgeResult> => {
+        onStatus('closing the client to dodge…');
+        if (relaunch) {
+          let relaunched = false;
           try {
-            onStatus(`attempt ${i + 1}: ${step.name}…`);
-            const res = await withTimeout(step.run(), postTimeoutMs, 'post timed out');
-            const httpStatus = res?.status || 0;
-            const hint = await readResponseHint(res);
-            if (!postAccepted(res)) {
-              reason = explain(httpStatus);
-              onStatus(`attempt ${i + 1}: ${step.name} HTTP ${httpStatus}${hint ? ` (${hint})` : ''}`);
-              continue;
-            }
-            accepted = true;
-            onStatus(
-              `attempt ${i + 1}: ${step.name} HTTP ${httpStatus || 200}${hint ? ` (${hint})` : ''}`,
-            );
-          } catch (e) {
-            const message = (e as Error).message;
-            reason = message === 'post timed out'
-              ? 'the client did not respond in time'
-              : `could not reach the client (${message})`;
-            onStatus(`attempt ${i + 1}: ${step.name} ${reason}`);
+            relaunched = await withTimeout(relaunch(), RELAUNCH_TIMEOUT_MS, 'relaunch timed out');
+          } catch {
+            relaunched = false;
           }
+          diag?.log('dodge', { attempt: tried, step: 'relaunch', ok: relaunched });
         }
+        try {
+          const res = await postWithAbort(fetchImpl, postTimeoutMs, postProcessQuit);
+          const status = res.status || 0;
+          diag?.log('dodge', { attempt: tried, step: 'process-quit', status });
+          if (postAccepted(res)) return { ok: true, detail: 'closing the client to dodge' };
+          return { ok: false, reason: `the client refused to close (${status})`, detail: `process quit HTTP ${status}` };
+        } catch (e) {
+          const message = (e as Error).message;
+          diag?.log('dodge', { attempt: tried, step: 'process-quit', status: 0 });
+          return { ok: false, reason: `could not close the client (${message})`, detail: 'process quit failed' };
+        }
+      };
 
-        if (!accepted) {
-          if (i < attempts - 1 && delayMs > 0) await sleep(delayMs);
-          continue;
+      for (let i = 1; i <= attempts; i += 1) {
+        tried = i;
+        onStatus(`attempt ${i}: team-builder…`);
+        let status = 0;
+        let hint = '';
+        let phase: string | null = null;
+        let res: Response | null = null;
+        try {
+          res = await postWithAbort(fetchImpl, postTimeoutMs);
+        } catch (e) {
+          const message = (e as Error).message;
+          reason = message === 'post timed out' || message.toLowerCase().includes('abort')
+            ? 'the client did not respond in time'
+            : `could not reach the client (${message})`;
+          onStatus(`attempt ${i}: team-builder ${reason}`);
+          diag?.log('dodge', { attempt: i, step: 'team-builder', status: 0, hint: reason, phase: null, timerPhase });
         }
-
-        onStatus(`attempt ${i + 1}: waiting…`);
-        if (DODGE_VERIFY_DELAY_MS > 0) await sleep(DODGE_VERIFY_DELAY_MS);
-        if (await waitForChampSelectExit(fetchImpl)) {
-          return { ok: true, detail: `left on attempt ${i + 1}` };
+        if (res) {
+          status = res.status || 0;
+          hint = await readResponseHint(res);
+          if (!postAccepted(res)) {
+            reason = explain(status);
+            if (QUIT_NOT_ALLOWED.test(hint)) {
+              note(i, 'team-builder', status, hint, null);
+              return finish(await closeClient());
+            }
+          } else {
+            accepted += 1;
+            phase = await verify();
+          }
+          note(i, 'team-builder', status || 200, hint, phase);
         }
-        reason = 'still in champ select after the dodge call';
-        onStatus(`attempt ${i + 1}: still in champ select`);
-        if (i < attempts - 1 && delayMs > 0) await sleep(delayMs);
+        if (phase && phase !== 'ChampSelect') {
+          return finish({ ok: true, detail: `left on attempt ${i}` });
+        }
+        if (i < attempts && delayMs > 0) await sleep(delayMs);
       }
 
-      onStatus(`failed: ${reason}`);
-      return { ok: false, reason };
+      if (accepted > 0) {
+        return finish({ ok: false, pending: true, detail: trail });
+      }
+      return finish({ ok: false, reason, detail: trail });
     },
   };
 }

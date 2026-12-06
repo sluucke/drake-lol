@@ -13,6 +13,7 @@ import {
 import { makeStatus } from '../features/status';
 import { makeReveal } from '../features/reveal';
 import { makeDodge } from '../features/dodge';
+import { makeDiagnostics } from '../features/diagnostics';
 import { makeRestartUx } from '../features/restartUx';
 import { makeOpener } from '../features/openUrl';
 import { loadChampions } from '../features/champions';
@@ -46,6 +47,8 @@ import { makeSummonerIdLoader } from '../features/summonerId';
 import { startApp } from '../app/main';
 import { createDrakeStore } from '../app/store/createDrakeStore';
 import { loadLocale } from '../app/i18n/loadLocale';
+import { createTranslator } from '../app/i18n/runtime';
+import { DICTS } from '../app/i18n/locales/index';
 import type { Lcu } from '../lcu';
 import type { PluginConfig, SettingsPatch, SettingsValues } from '../settings';
 import type { SubscribeFn } from '../subscribe';
@@ -176,9 +179,25 @@ export function startUI({
   
   const status = makeStatus({ lcu });
   let dodgeStatus = (detail: string) => console.log(TAG, 'dodge', detail);
+  let dodgeResetTimer: number | null = null;
   let say = (text: string | undefined, good: boolean) => console.log(TAG, text, good ? 'ok' : 'err');
+  const diag = overlayHost ? null : makeDiagnostics({ port: cfg.port, token: cfg.token });
+  const relaunch = async (): Promise<boolean> => {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cfg.port}/league/relaunch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: cfg.token }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
   const dodger = makeDodge({
+    relaunch,
     onStatus: (detail) => dodgeStatus(detail),
+    ...(diag ? { diag } : {}),
   });
   const restarter = makeRestartUx({ lcu });
   const opener = makeOpener({ port: cfg.port, token: cfg.token });
@@ -532,18 +551,29 @@ export function startUI({
     dodgeBusy = true;
     store.getState().patchChampSelect({ dodge: 'busy' });
     say('Dodging…', true);
+    if (dodgeResetTimer !== null) {
+      window.clearTimeout(dodgeResetTimer);
+      dodgeResetTimer = null;
+    }
     try {
       const result = await dodger.dodge();
       console.log(TAG, 'dodge result', result);
-      const msg = result.ok
-        ? `Dodged champ select${result.detail ? ` (${result.detail})` : ''}`
-        : result.reason;
-      say(msg, result.ok);
-      store.getState().patchChampSelect({ dodge: result.ok ? 'done' : 'failed' });
+      const t = createTranslator(store.getState().session.locale, DICTS);
+      if (result.ok) {
+        say(t('queue.dodged'), true);
+      } else if (result.pending) {
+        say(t('queue.dodgePendingLine'), false);
+      } else {
+        say(t('queue.dodgeFailedLine'), false);
+      }
+      store.getState().patchChampSelect({ dodge: result.ok ? 'done' : result.pending ? 'pending' : 'failed' });
       return result;
     } finally {
       dodgeBusy = false;
-      window.setTimeout(() => store.getState().patchChampSelect({ dodge: 'idle' }), 2500);
+      dodgeResetTimer = window.setTimeout(() => {
+        dodgeResetTimer = null;
+        store.getState().patchChampSelect({ dodge: 'idle' });
+      }, 2500);
     }
   }
 
@@ -558,7 +588,6 @@ export function startUI({
 
     say = sayUi;
     dodgeStatus = (detail) => {
-      sayUi(detail, true);
       console.log(TAG, 'dodge', detail);
     };
 
@@ -589,6 +618,7 @@ export function startUI({
     store.getState().setBuild(panel.getSnapshot());
     const reveal = makeTeamRevealDom({
       publishView: (view) => store.getState().setTeamReveal(view),
+      diag,
       doc: document,
       subscribe: subscribeImpl,
       lcu,
@@ -1000,7 +1030,7 @@ export function startUI({
     }
   }
 
-  return { ...ui, setReadyCheck, setChampSelect, setIdle, replaceSettings, toggleView, store, actions: legacyActions };
+  return { ...ui, setReadyCheck, setChampSelect, setIdle, replaceSettings, toggleView, store, actions: legacyActions, diag };
 }
 
 export type DrakeUI = ReturnType<typeof startUI>;

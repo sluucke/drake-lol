@@ -39,7 +39,7 @@
 
 .drk-scout__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(var(--drk-scout-cols, 5), minmax(0, 1fr));
   gap: var(--space-3);
 }
 
@@ -47,6 +47,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  min-width: 0;
+  min-height: 520px;
   padding: var(--space-4);
   background: linear-gradient(180deg, rgba(30, 35, 40, 0.7), rgba(1, 10, 19, 0.9));
   border: 1px solid var(--surface-3);
@@ -67,14 +69,17 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .drk-scout-card__role {
+  flex-shrink: 0;
   width: 22px;
   height: 22px;
 }
 
 .drk-scout-card__name {
+  min-width: 0;
   margin: 0;
   font-family: var(--font-heading);
   font-size: var(--text-md);
@@ -85,31 +90,39 @@
   white-space: nowrap;
 }
 
+.drk-scout-card__masked {
+  margin: calc(var(--space-1) * -1) 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .drk-scout-card__you {
+  flex-shrink: 0;
   font-size: var(--text-xs);
   color: var(--hex-1);
 }
 
 .drk-scout-card__ranks {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
+  grid-template-columns: 1fr;
+  gap: var(--space-3);
 }
 
 .drk-scout-rank {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
 }
 
 .drk-scout-rank__icon {
-  width: 30px;
-  height: 30px;
-}
-
-.drk-scout-rank__meta {
-  display: flex;
-  flex-direction: column;
+  width: 28px;
+  height: 28px;
 }
 
 .drk-scout-rank__queue {
@@ -120,6 +133,10 @@
 }
 
 .drk-scout-rank__tier {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--text-sm);
   color: var(--text-strong);
 }
@@ -127,7 +144,7 @@
 .drk-scout-card__rows {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   margin: 0;
   padding-top: var(--space-2);
   border-top: 1px solid var(--surface-2);
@@ -135,9 +152,10 @@
 
 .drk-scout-card__row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
   font-size: var(--text-sm);
 }
 
@@ -149,8 +167,9 @@
 }
 
 .drk-scout-card__row-value {
+  max-width: 100%;
   margin: 0;
-  text-align: right;
+  text-align: left;
   color: var(--text);
 }
 
@@ -163,20 +182,43 @@
 }
 
 .drk-scout-champ {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.drk-scout-champ__line {
+  display: flex;
   align-items: center;
   gap: var(--space-1);
+  min-width: 0;
+}
+
+.drk-scout-champ__name,
+.drk-scout-champ__detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drk-scout-champ__detail {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 
 .drk-scout-champ__icon {
   width: 20px;
   height: 20px;
+  flex-shrink: 0;
   border-radius: 50%;
 }
 
 .drk-scout-games {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-1);
+  width: 100%;
 }
 
 .drk-scout-game {
@@ -186,8 +228,9 @@
 }
 
 .drk-scout-game img {
-  width: 22px;
-  height: 22px;
+  width: 100%;
+  max-width: 28px;
+  aspect-ratio: 1;
   border-radius: 50%;
   border: 2px solid var(--surface-3);
 }
@@ -201,6 +244,10 @@
 }
 
 .drk-scout-game__kda {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 9px;
   color: var(--text-muted);
 }

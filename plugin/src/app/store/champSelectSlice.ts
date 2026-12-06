@@ -1,6 +1,6 @@
 import type { SliceCreator } from './types';
 
-export type DodgeStatus = 'idle' | 'busy' | 'done' | 'failed';
+export type DodgeStatus = 'idle' | 'busy' | 'pending' | 'done' | 'failed';
 
 export interface ChampSelectState {
   active: boolean;

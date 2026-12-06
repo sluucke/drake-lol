@@ -115,6 +115,9 @@
       "dodging": "Çıkılıyor…",
       "dodged": "Çıkıldı!",
       "dodgeFailed": "Başarısız",
+      "dodgePending": "Ayrılıyor…",
+      "dodgePendingLine": "Şampiyon Seçimi'nden hâlâ çıkılıyor. İstemciyi kontrol edin.",
+      "dodgeFailedLine": "Şampiyon Seçimi'nden çıkılamadı.",
       "mapSide": "Şampiyon Seçimi'nde harita tarafını göster",
       "muteAll": "Şampiyon Seçimi'nde takım arkadaşlarını otomatik sustur",
       "autoMessage": "Sohbet bağlanınca otomatik mesaj gönder",
@@ -289,6 +292,20 @@
     "retry": "Tekrar dene"
   },
   "whatsNew": {
+    "v0_4_7": [
+      {
+        "title": "Takım keşfi tek satırda",
+        "body": "Beş keşif kartı artık yan yana sığıyor, daha uzun ve daha kolay okunuyor. İkinci satır yalnızca lobide beşten fazla oyuncu olduğunda çıkıyor."
+      },
+      {
+        "title": "Gizli adın arkasında kim var",
+        "body": "Gizli adlı lobilerde takım arkadaşların Riot ID'lerini gösterir, gizli ad da altındaki satırda yer alır. Keşif kartları da gösterir ve adlar bir dodge sonrasında doğru oyuncuda kalır."
+      },
+      {
+        "title": "Dereceli dodge",
+        "body": "Dereceli ve esnek oyunlarda Dodge istemciyi kapatır, çıkmanın tek yolu budur, ve Drake League'i senin için yeniden açar. Normal dodge cezası geçerlidir. Düğme artık Drake penceresinin altında da kalıyor."
+      }
+    ],
     "v0_4_6": [
       {
         "title": "Toplu öze dönüştürme",
@@ -530,6 +547,7 @@
         "RED": "Kırmızı Taraf"
       },
       "you": "(Sen)",
+      "maskedAs": "{name} olarak",
       "unknown": "Bilinmiyor",
       "unranked": "Derecesiz",
       "queues": {

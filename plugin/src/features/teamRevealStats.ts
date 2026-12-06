@@ -299,18 +299,20 @@ export function readAssignedPosition(
   return raw;
 }
 
-function playerIdentityKey(player: IdentitySource | undefined): string {
+function playerIdentityKeys(player: IdentitySource | undefined): string[] {
+  const keys: string[] = [];
   const puuid = String(player?.puuid || '').trim();
-  if (puuid) return `p:${puuid}`;
-  const summonerId = Number(player?.summonerId) || 0;
-  if (summonerId) return `s:${summonerId}`;
+  if (puuid) keys.push(`p:${puuid}`);
   const obf = String(player?.obfuscatedPuuid || player?.obf || '').trim();
-  if (obf) return `o:${obf}`;
+  if (obf) keys.push(`o:${obf}`);
+  const summonerId = Number(player?.summonerId) || 0;
+  if (summonerId) keys.push(`s:${summonerId}`);
+  if (keys.length) return keys;
   const riotId = String(player?.riotId || formatRiotId(player) || '')
     .trim()
     .toLowerCase();
-  if (riotId) return `r:${riotId}`;
-  return '';
+  if (riotId) keys.push(`r:${riotId}`);
+  return keys;
 }
 
 export function remapSnapshotToSession<R extends RemappableRow>(
@@ -325,19 +327,21 @@ export function remapSnapshotToSession<R extends RemappableRow>(
 
   const byIdentity = new Map<string, R>();
   for (const row of snapshot) {
-    const key = playerIdentityKey(row);
-    if (key) byIdentity.set(key, row);
+    for (const key of playerIdentityKeys(row)) byIdentity.set(key, row);
   }
 
   const localCellId = Number(session?.localPlayerCellId ?? -1);
   let changed = false;
+  const used = new Set<R>();
   const rows: (R & { cellId: number })[] = [];
   for (let index = 0; index < team.length; index += 1) {
     const player = team[index];
     const cellId = Number(player?.cellId ?? index);
-    const key = playerIdentityKey(player);
-    const prev = key ? byIdentity.get(key) : null;
-    if (!prev) return { rows: snapshot, changed: false, ok: false };
+    const prev = playerIdentityKeys(player)
+      .map((key) => byIdentity.get(key))
+      .find((row) => row !== undefined);
+    if (!prev || used.has(prev)) return { rows: snapshot, changed: false, ok: false };
+    used.add(prev);
     const assignedPosition = readAssignedPosition(player);
     const isLocalPlayer = cellId === localCellId;
     if (

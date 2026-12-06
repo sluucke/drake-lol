@@ -8,8 +8,7 @@ import {
   refreshPickedChampionOnRows,
 } from '../features/teamRevealStats';
 import type { RevealSession, TeamRevealRow } from '../features/teamRevealStats';
-import { collectRevealChatPairs, makeTeamRevealChat } from './teamRevealChat';
-import type { ChatDataset, ChatDoc, ChatObserverCtor } from './teamRevealChat';
+import type { DiagLog } from '../features/diagnostics';
 import { readMapSide } from '../features/mapSide';
 import { muteTeammates } from '../features/muteAll';
 import { sendChampSelectMessage } from '../features/champSelectChat';
@@ -23,21 +22,53 @@ import type {
   TeamRevealTab,
 } from '../app/store/teamRevealSlice';
 
-export interface RevealLabel {
-  dataset: ChatDataset;
+export type RevealDataset = Record<string, string | undefined>;
+
+export interface RevealTextNode {
+  textContent: string | null;
+}
+
+export interface RevealSpan extends RevealTextNode {
+  className: string;
+  style: { cssText: string };
+}
+
+export interface RevealDumpNode {
+  tagName?: string;
+  className?: unknown;
+  attributes?: ArrayLike<{ name: string }>;
+  children?: ArrayLike<RevealDumpNode>;
+  childNodes?: ArrayLike<RevealClientNode>;
+  textContent?: string | null;
+}
+
+export interface RevealClientNode extends RevealTextNode {
+  nodeType: number;
+}
+
+export interface RevealParent extends RevealDumpNode {
+  style?: { overflow: string; maxHeight: string; height: string } | null;
+  parentElement?: RevealParent | null;
+}
+
+export interface RevealLabel extends RevealDumpNode {
+  dataset: RevealDataset;
   textContent?: string | null;
   innerHTML?: string;
   style?: { cssText: string } | null;
-  parentElement?: { style?: { overflow: string; maxHeight: string; height: string } | null } | null;
+  parentElement?: RevealParent | null;
   isConnected?: boolean;
   querySelector?(selectors: string): RevealLabel | null;
   getAttribute?(name: string): string | null;
   setAttribute?(name: string, value: string): void;
   removeAttribute?(name: string): void;
+  compareDocumentPosition?(other: RevealLabel): number;
+  append?(...nodes: (RevealTextNode | string)[]): void;
 }
 
 export interface RevealDoc {
   querySelectorAll(selectors: string): Iterable<RevealLabel>;
+  createElement?(tagName: 'span'): RevealSpan;
 }
 
 export type RevealSnapshotRow = TeamRevealRow & {
@@ -71,7 +102,7 @@ export interface RevealBuildPanel {
 export type ChampNameLookup = (id: number) => string | null | undefined;
 
 export interface TeamRevealDomOptions {
-  doc: RevealDoc & ChatDoc;
+  doc: RevealDoc;
   subscribe: SubscribeFn;
   loadSnapshot: (
     session: RevealSession,
@@ -87,8 +118,8 @@ export interface TeamRevealDomOptions {
   getAutoMute?: () => boolean;
   getAutoMessage?: () => string | null | undefined;
   onRevealTiming?: ((timing: RevealTiming) => void) | null;
-  MutationObserverImpl?: ChatObserverCtor | null;
   publishView?: (view: TeamRevealState) => void;
+  diag?: DiagLog | null;
 }
 
 export interface TeamRevealDom {
@@ -111,13 +142,33 @@ interface TeamIdentity {
   obf: string;
 }
 
+type BindHow = 'cell' | 'name' | 'order';
+
+interface Binding {
+  row: RevealSnapshotRow;
+  label: RevealLabel;
+  how: BindHow;
+}
+
 type WlSource = Partial<Pick<RevealSnapshotRow, 'wins' | 'losses' | 'winRate' | 'matchesUsed' | 'riotId'>>;
 
 const ORIGINAL_NAME_KEY = 'drakeTeamRevealOriginal';
 const APPLIED_KEY = 'drakeTeamRevealApplied';
-const ORIGINAL_HTML_KEY = 'drakeTeamRevealOriginalHtml';
 const ORIGINAL_STYLE_KEY = 'drakeTeamRevealOriginalStyle';
+const ORIGINAL_TITLE_KEY = 'drakeTeamRevealOriginalTitle';
 const ROOT_KEY = 'drakeRevealRoot';
+const LOBBY_KEY = 'drakeLobby';
+const LABEL_SIG_KEY = 'drakeRevealSig';
+const LABEL_SELECTORS = [
+  '[data-testid="summoner-name"]',
+  '[data-testid*="summoner-name"]',
+  '.summoner-name',
+  '[class*="summoner-name"]',
+];
+const NOT_ALLY_CLASS = /enemy|their-team|bench/;
+const NOT_ALLY_DEPTH = 4;
+const DUMP_DEPTH = 4;
+const DUMP_ANCESTOR_LIMIT = 8;
 
 export const STATUS_READY_MS = 8000;
 
@@ -154,68 +205,61 @@ function isLiveRevealSession(session: unknown): session is RevealSession {
   return Boolean(live && Array.isArray(live.myTeam) && live.myTeam.length);
 }
 
-function formatWlHtml(wins: number | undefined, losses: number | undefined, winRate: number | undefined): string {
-  const w = wins ?? 0;
-  const l = losses ?? 0;
-  const total = w + l;
-  const rate = winRate ?? (total ? Math.round((w / total) * 100) : 0);
-  return `<span class="wl-win">${w}W</span>/<span class="wl-loss">${l}L</span> · ${rate}%`;
-}
-
-function formatRowName(_maskedName: string, snapshot: WlSource): string {
+function formatRowName(snapshot: WlSource): string {
   if (!hasMatchWl(snapshot)) return snapshot.riotId || '';
   const wl = readRowWl(snapshot);
   return `${snapshot.riotId} (${formatWl(wl.wins, wl.losses, wl.winRate)})`;
 }
 
+function inDocumentOrder(nodes: RevealLabel[]): RevealLabel[] {
+  if (!nodes.every((node) => typeof node.compareDocumentPosition === 'function')) return nodes;
+  return [...nodes].sort((a, b) => {
+    if (a === b) return 0;
+    const position = a.compareDocumentPosition?.(b) ?? 0;
+    if (position & 4) return -1;
+    if (position & 2) return 1;
+    return 0;
+  });
+}
+
 function readLabelNodes(doc: RevealDoc): RevealLabel[] {
   const seen = new Set<RevealLabel>();
   const out: RevealLabel[] = [];
-  const selectors = [
-    '[data-testid="summoner-name"]',
-    '[data-testid*="summoner-name"]',
-    '.summoner-name',
-    '[class*="summoner-name"]',
-    '[class*="champ-select"] [class*="name"]',
-  ];
-  for (const selector of selectors) {
+  for (const selector of LABEL_SELECTORS) {
     for (const node of doc.querySelectorAll(selector)) {
       if (seen.has(node)) continue;
       seen.add(node);
       out.push(node);
     }
   }
-  return out;
+  return inDocumentOrder(out);
 }
 
-function findLabelsByCurrentNames(
-  doc: RevealDoc,
-  snapshot: RevealSnapshotRow[],
-): { row: RevealSnapshotRow; label: RevealLabel }[] {
-  const pool = readLabelNodes(doc).filter((node) => {
-    if (node?.dataset?.[APPLIED_KEY]) return false;
-    const text = String(node?.textContent || '').trim();
-    return Boolean(text) && text.length <= 48;
-  });
-  const matched: { row: RevealSnapshotRow; label: RevealLabel }[] = [];
-  const used = new Set<RevealLabel>();
-  for (const row of snapshot) {
-    const riotId = String(row?.riotId || '').trim().toLowerCase();
-    const nameOnly = riotId.split('#')[0] || '';
-    if (!riotId && !nameOnly) continue;
-    const node = pool.find((entry) => {
-      if (used.has(entry)) return false;
-      const text = String(entry?.textContent || '').trim().toLowerCase();
-      return text === riotId || text === nameOnly;
-    });
-    if (!node) continue;
-    used.add(node);
-    matched.push({ row, label: node });
+function sitsOutsideAllyList(label: RevealLabel): boolean {
+  let node = label.parentElement ?? null;
+  for (let depth = 0; node && depth < NOT_ALLY_DEPTH; depth += 1) {
+    if (typeof node.className === 'string' && NOT_ALLY_CLASS.test(node.className)) return true;
+    node = node.parentElement ?? null;
   }
-  return matched;
+  return false;
 }
 
-const LABEL_SIG_KEY = 'drakeRevealSig';
+function readAllyLabels(doc: RevealDoc, minCount: number): RevealLabel[] {
+  const all = readLabelNodes(doc);
+  const allies = all.filter((node) => !sitsOutsideAllyList(node));
+  return allies.length < minCount ? all : allies;
+}
+
+function isRealName(text: string, riotId: string | undefined): boolean {
+  const lower = text.trim().toLowerCase();
+  const id = String(riotId || '').trim().toLowerCase();
+  const nameOnly = id.split('#')[0] || '';
+  return lower === id || lower === nameOnly || (nameOnly !== '' && lower.startsWith(`${nameOnly} (`));
+}
+
+function isApplied(label: RevealLabel | null | undefined): boolean {
+  return Boolean(label?.dataset?.[APPLIED_KEY] || label?.dataset?.[LOBBY_KEY]);
+}
 
 function stillShowsOurReveal(label: RevealLabel | null | undefined): boolean {
   if (!label?.dataset?.[APPLIED_KEY] && !label?.dataset?.[LABEL_SIG_KEY]) return false;
@@ -227,28 +271,101 @@ function stillShowsOurReveal(label: RevealLabel | null | undefined): boolean {
   return text === riotId || text.startsWith(`${riotId} `) || text.startsWith(`${riotId}(`);
 }
 
-function applyLabel(label: RevealLabel, info: RevealSnapshotRow): void {
+const clientNodes = new WeakMap<RevealLabel, RevealClientNode[]>();
+
+function readOriginalName(label: RevealLabel): string {
+  const nodes = clientNodes.get(label);
+  if (nodes) return nodes.map((node) => node.textContent || '').join('').trim();
+  return String(label.dataset?.[ORIGINAL_NAME_KEY] || '').trim();
+}
+
+function readShownName(label: RevealLabel): string {
+  if (stillShowsOurReveal(label)) return readOriginalName(label);
+  return String(label.textContent || '').trim();
+}
+
+function findLabelsByCurrentNames(
+  pool: RevealLabel[],
+  rows: RevealSnapshotRow[],
+): { row: RevealSnapshotRow; label: RevealLabel }[] {
+  const candidates = pool.filter((node) => {
+    const text = readShownName(node);
+    return Boolean(text) && text.length <= 48;
+  });
+  const matched: { row: RevealSnapshotRow; label: RevealLabel }[] = [];
+  const used = new Set<RevealLabel>();
+  for (const row of rows) {
+    const riotId = String(row?.riotId || '').trim().toLowerCase();
+    const nameOnly = riotId.split('#')[0] || '';
+    if (!riotId && !nameOnly) continue;
+    const node = candidates.find((entry) => {
+      if (used.has(entry)) return false;
+      const text = readShownName(entry).toLowerCase();
+      return text === riotId || text === nameOnly;
+    });
+    if (!node) continue;
+    used.add(node);
+    matched.push({ row, label: node });
+  }
+  return matched;
+}
+
+function recordOriginals(label: RevealLabel, clientRewrote: boolean): void {
+  const data = label.dataset;
+  if (clientRewrote || data[ORIGINAL_NAME_KEY] === undefined) {
+    data[ORIGINAL_NAME_KEY] = label.textContent || '';
+    if (label.childNodes && label.childNodes.length > 0) clientNodes.set(label, Array.from(label.childNodes));
+    else clientNodes.delete(label);
+  }
+  if (data[ORIGINAL_STYLE_KEY] === undefined) {
+    data[ORIGINAL_STYLE_KEY] = label.style?.cssText || '';
+    const title = label.getAttribute?.('title');
+    if (typeof title === 'string') data[ORIGINAL_TITLE_KEY] = title;
+  }
+}
+
+function makeSpan(doc: RevealDoc, className: string, text: string, cssText: string): RevealSpan | null {
+  const span = doc.createElement?.('span');
+  if (!span) return null;
+  span.className = className;
+  span.textContent = text;
+  span.style.cssText = cssText;
+  return span;
+}
+
+function applyLabel(doc: RevealDoc, label: RevealLabel, info: RevealSnapshotRow, lobbyKey: string): void {
   if (!label.dataset) label.dataset = {};
   const wl = readRowWl(info);
   const showWl = hasMatchWl(info);
-  const sig = `${info.riotId}|${showWl ? `${wl.wins}|${wl.losses}|${wl.winRate}` : 'pending'}`;
-  if (label.dataset[APPLIED_KEY] === '1' && label.dataset[LABEL_SIG_KEY] === sig) return;
+  const showing = stillShowsOurReveal(label);
+  const liveMasked = showing ? readOriginalName(label) : String(label.textContent || '').trim();
+  const sig = `${info.riotId}|${showWl ? `${wl.wins}|${wl.losses}|${wl.winRate}` : 'pending'}|${liveMasked}`;
+  if (showing && label.dataset[LABEL_SIG_KEY] === sig && label.dataset[LOBBY_KEY] === lobbyKey) return;
+  recordOriginals(label, Boolean(label.dataset[APPLIED_KEY]) && !showing);
   label.setAttribute?.('data-drake-reveal-root', '1');
   label.dataset[ROOT_KEY] = '1';
-  if (!label.dataset[ORIGINAL_NAME_KEY]) {
-    label.dataset[ORIGINAL_NAME_KEY] = label.textContent || '';
+  label.dataset[LOBBY_KEY] = lobbyKey;
+  const masked = readOriginalName(label);
+  const showMasked = Boolean(masked) && !isRealName(masked, info.riotId);
+  if (showMasked) {
+    label.setAttribute?.('title', masked);
+  } else {
+    const title = label.dataset[ORIGINAL_TITLE_KEY];
+    if (typeof title === 'string') label.setAttribute?.('title', title);
+    else label.removeAttribute?.('title');
   }
-  if (!label.dataset[ORIGINAL_HTML_KEY]) {
-    label.dataset[ORIGINAL_HTML_KEY] = typeof label.innerHTML === 'string' ? label.innerHTML : '';
-  }
-  if (!label.dataset[ORIGINAL_STYLE_KEY]) {
-    label.dataset[ORIGINAL_STYLE_KEY] = label.style?.cssText || '';
-  }
-  if (typeof label.innerHTML === 'string') {
-    const stats = showWl
-      ? `<span class="drake-reveal-stats">${formatWlHtml(wl.wins, wl.losses, wl.winRate)}</span>`
-      : '';
-    label.innerHTML = `<span class="drake-reveal-name">${info.riotId}</span>${stats}`;
+  const name = makeSpan(doc, 'drake-reveal-name', info.riotId, '');
+  if (name && label.append) {
+    const parts: RevealSpan[] = [name];
+    const statsParts: string[] = [];
+    if (showWl) statsParts.push(formatWl(wl.wins, wl.losses, wl.winRate));
+    if (showMasked) statsParts.push(masked);
+    if (statsParts.length) {
+      const stats = makeSpan(doc, 'drake-reveal-stats', statsParts.join(' · '), 'font-size:0.85em;opacity:0.8;');
+      if (stats) parts.push(stats);
+    }
+    label.textContent = '';
+    label.append(...parts);
     if (label.style) {
       label.style.cssText = `${label.dataset[ORIGINAL_STYLE_KEY]};display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.1;max-height:none;height:auto;`;
     }
@@ -259,10 +376,86 @@ function applyLabel(label: RevealLabel, info: RevealSnapshotRow): void {
       parent.style.height = 'auto';
     }
   } else {
-    label.textContent = formatRowName('', info);
+    label.textContent = formatRowName(info);
   }
   label.dataset[APPLIED_KEY] = '1';
   label.dataset[LABEL_SIG_KEY] = sig;
+}
+
+function restoreLabel(label: RevealLabel): void {
+  if (stillShowsOurReveal(label)) {
+    const nodes = clientNodes.get(label);
+    if (nodes && label.append) {
+      label.textContent = '';
+      label.append(...nodes);
+    } else {
+      label.textContent = label.dataset[ORIGINAL_NAME_KEY] ?? '';
+    }
+    if (label.style) {
+      label.style.cssText = label.dataset[ORIGINAL_STYLE_KEY] || '';
+    }
+  }
+  const title = label.dataset[ORIGINAL_TITLE_KEY];
+  if (typeof title === 'string') label.setAttribute?.('title', title);
+  else if (label.dataset[ORIGINAL_STYLE_KEY] !== undefined) label.removeAttribute?.('title');
+  delete label.dataset[ORIGINAL_NAME_KEY];
+  clientNodes.delete(label);
+  delete label.dataset[ORIGINAL_STYLE_KEY];
+  delete label.dataset[ORIGINAL_TITLE_KEY];
+  delete label.dataset[ROOT_KEY];
+  delete label.dataset[LOBBY_KEY];
+  label.removeAttribute?.('data-drake-reveal-root');
+  delete label.dataset[APPLIED_KEY];
+  delete label.dataset[LABEL_SIG_KEY];
+}
+
+function ancestorsOf(label: RevealLabel): RevealParent[] {
+  const out: RevealParent[] = [];
+  let node = label.parentElement ?? null;
+  while (node && out.length < DUMP_ANCESTOR_LIMIT) {
+    out.push(node);
+    node = node.parentElement ?? null;
+  }
+  return out;
+}
+
+function findAllyListRoot(labels: RevealLabel[]): RevealDumpNode | null {
+  if (!labels.length) return null;
+  const chains = labels.map(ancestorsOf);
+  return chains[0].find((node) => chains.every((chain) => chain.includes(node))) ?? null;
+}
+
+function ownTextLength(node: RevealDumpNode): number {
+  const nodes = node.childNodes;
+  if (!nodes) return node.children?.length ? 0 : String(node.textContent || '').length;
+  let length = 0;
+  for (let index = 0; index < nodes.length; index += 1) {
+    if (nodes[index].nodeType === 3) length += String(nodes[index].textContent || '').length;
+  }
+  return length;
+}
+
+function sanitizeNode(node: RevealDumpNode, depth: number): Record<string, unknown> {
+  const data: string[] = [];
+  const attributes = node.attributes;
+  if (attributes) {
+    for (let index = 0; index < attributes.length; index += 1) {
+      const name = String(attributes[index].name || '');
+      if (name.startsWith('data-')) data.push(name);
+    }
+  }
+  const kids = node.children;
+  const children: Record<string, unknown>[] = [];
+  if (kids && depth < DUMP_DEPTH) {
+    for (let index = 0; index < kids.length; index += 1) children.push(sanitizeNode(kids[index], depth + 1));
+  }
+  return {
+    tag: String(node.tagName || '').toLowerCase(),
+    cls: typeof node.className === 'string' ? node.className : '',
+    data,
+    text: ownTextLength(node),
+    children: kids && depth >= DUMP_DEPTH ? kids.length : children,
+  };
 }
 
 export function withChampionNames(
@@ -293,10 +486,9 @@ export function makeTeamRevealDom({
   getAutoMute = () => false,
   getAutoMessage = () => '',
   onRevealTiming,
-  MutationObserverImpl,
   publishView = () => {},
+  diag = null,
 }: TeamRevealDomOptions): TeamRevealDom {
-  const chat = makeTeamRevealChat({ doc, MutationObserverImpl });
   let enabled = false;
   let stopSession: Unsubscribe | null = null;
   let snapshot: RevealSnapshotRow[] = [];
@@ -309,7 +501,9 @@ export function makeTeamRevealDom({
   let lastTeam: TeamIdentity[] = [];
   let statusPhase: TeamRevealStatusPhase = 'hidden';
   let lastPhase = '';
-  let pendingScrub = false;
+  let revealLobby = '';
+  let localLobbySeq = 0;
+  let dumpedLobby = '';
   let loadGen = 0;
   let loadAbort: AbortController | null = null;
   let stopPhase: Unsubscribe | null = null;
@@ -328,9 +522,18 @@ export function makeTeamRevealDom({
       statusSeq,
       muteStatus,
       side: sideInfo?.label ? { side: sideInfo.side, color: sideInfo.color } : null,
-      rows: snapshot.map((row) => withChampionNames(row, getChampName)),
+      rows: snapshot.map((row) => ({
+        ...withChampionNames(row, getChampName),
+        maskedName: readMaskedName(row),
+      })),
       buildSig: buildPanel?.getStateSig ? buildPanel.getStateSig() : '',
     });
+  }
+
+  function readMaskedName(row: RevealSnapshotRow): string {
+    const label = boundLabels.get(Number(row.cellId));
+    const masked = label ? readOriginalName(label) : '';
+    return isRealName(masked, row.riotId) ? '' : masked;
   }
 
   function stopRevealLoad() {
@@ -344,8 +547,7 @@ export function makeTeamRevealDom({
   function clearReveal() {
     stopRevealLoad();
     restoreRows();
-    chat.clear();
-    pendingScrub = true;
+    revealLobby = '';
     snapshot = [];
     currentSession = null;
     lastSessionSig = '';
@@ -357,12 +559,6 @@ export function makeTeamRevealDom({
     open = false;
     renderVisibility();
     setStatus('hidden');
-  }
-
-  function scrubStaleRows() {
-    if (!pendingScrub) return;
-    restoreRows();
-    pendingScrub = false;
   }
 
   function handlePhase(payload: unknown) {
@@ -377,17 +573,20 @@ export function makeTeamRevealDom({
     }
     if (previous && previous !== 'ChampSelect') {
       restoreRows();
-      pendingScrub = false;
     } else {
-      scrubStaleRows();
+      scrubStaleLabels();
     }
   }
 
   function needsReapply() {
     if (!snapshot.length) return false;
-    if (boundLabels.size === 0) return true;
+    const bindable = snapshot.filter((row) => row?.riotId).length;
+    if (boundLabels.size < bindable) return true;
     for (const label of boundLabels.values()) {
-      if (label.isConnected === false) return true;
+      if (label.isConnected === false || !stillShowsOurReveal(label)) return true;
+    }
+    for (const label of doc.querySelectorAll('[data-drake-lobby]')) {
+      if (label.dataset?.[LOBBY_KEY] !== revealLobby) return true;
     }
     return false;
   }
@@ -470,6 +669,19 @@ export function makeTeamRevealDom({
       .sort((a, b) => a.cellId - b.cellId);
   }
 
+  function hasIdentity(entry: TeamIdentity | undefined): boolean {
+    return Boolean(entry && (entry.puuid || entry.summonerId || entry.obf));
+  }
+
+  function rememberTeam(next: TeamIdentity[]): TeamIdentity[] {
+    const known = new Map(lastTeam.map((entry) => [entry.cellId, entry]));
+    return next.map((entry) => {
+      if (hasIdentity(entry)) return entry;
+      const prev = known.get(entry.cellId);
+      return prev && hasIdentity(prev) ? prev : entry;
+    });
+  }
+
   function sameTeamIdentity(prev: TeamIdentity[], next: TeamIdentity[]): boolean {
     if (!prev.length || prev.length !== next.length) return false;
     return prev.every((left, index) => {
@@ -485,10 +697,7 @@ export function makeTeamRevealDom({
         (left.obf && right.obf);
       if (shared) return true;
 
-      const leftHas = Boolean(left.puuid || left.summonerId || left.obf);
-      const rightHas = Boolean(right.puuid || right.summonerId || right.obf);
-      if (leftHas && rightHas) return false;
-      return true;
+      return !(hasIdentity(left) && hasIdentity(right));
     });
   }
 
@@ -527,94 +736,117 @@ export function makeTeamRevealDom({
     publish();
   }
 
-  function restoreRows() {
+  function collectMarkedLabels(): RevealLabel[] {
     const seen = new Set<RevealLabel>();
-    const restore = (label: RevealLabel | null | undefined) => {
+    const out: RevealLabel[] = [];
+    const add = (label: RevealLabel | null | undefined) => {
       if (!label || seen.has(label)) return;
       seen.add(label);
-      if (label.dataset?.[ORIGINAL_NAME_KEY] || label.dataset?.[APPLIED_KEY]) restoreLabel(label);
+      if (label.dataset?.[ORIGINAL_NAME_KEY] !== undefined || isApplied(label)) out.push(label);
     };
-    for (const label of doc.querySelectorAll?.('[data-drake-reveal-root]') || []) restore(label);
-    for (const row of doc.querySelectorAll('[data-cell-id]')) restore(toLabelNode(row));
-    for (const label of readLabelNodes(doc)) restore(label);
+    for (const label of doc.querySelectorAll('[data-drake-lobby]')) add(label);
+    for (const label of doc.querySelectorAll('[data-drake-reveal-root]')) add(label);
+    for (const row of doc.querySelectorAll('[data-cell-id]')) add(toLabelNode(row));
+    for (const label of readLabelNodes(doc)) add(label);
+    return out;
+  }
+
+  function restoreRows() {
+    for (const label of collectMarkedLabels()) restoreLabel(label);
     boundLabels = new Map();
   }
 
-  function restoreLabel(label: RevealLabel) {
-    if (stillShowsOurReveal(label)) {
-      if (typeof label.innerHTML === 'string') {
-        label.innerHTML = label.dataset[ORIGINAL_HTML_KEY] || label.dataset[ORIGINAL_NAME_KEY] || '';
-      } else {
-        label.textContent = label.dataset[ORIGINAL_NAME_KEY];
-      }
-      if (label.style) {
-        label.style.cssText = label.dataset[ORIGINAL_STYLE_KEY] || '';
+  function scrubStaleLabels(): number {
+    let stale = 0;
+    for (const label of collectMarkedLabels()) {
+      if (revealLobby && label.dataset?.[LOBBY_KEY] === revealLobby) continue;
+      restoreLabel(label);
+      stale += 1;
+      for (const [cellId, bound] of boundLabels) {
+        if (bound === label) boundLabels.delete(cellId);
       }
     }
-    delete label.dataset[ORIGINAL_NAME_KEY];
-    delete label.dataset[ORIGINAL_HTML_KEY];
-    delete label.dataset[ORIGINAL_STYLE_KEY];
-    delete label.dataset[ROOT_KEY];
-    label.removeAttribute?.('data-drake-reveal-root');
-    delete label.dataset[APPLIED_KEY];
-    delete label.dataset[LABEL_SIG_KEY];
+    return stale;
+  }
+
+  function bindRows(rows: RevealSnapshotRow[], allyLabels: RevealLabel[]): { bindings: Binding[]; cellRows: number } {
+    const byCell = new Map(rows.map((row) => [Number(row.cellId), row]));
+    const bindings: Binding[] = [];
+    const usedRows = new Set<RevealSnapshotRow>();
+    const usedLabels = new Set<RevealLabel>();
+    const bind = (row: RevealSnapshotRow, label: RevealLabel, how: BindHow) => {
+      bindings.push({ row, label, how });
+      usedRows.add(row);
+      usedLabels.add(label);
+    };
+
+    let cellRows = 0;
+    for (const cellRow of doc.querySelectorAll('[data-cell-id]')) {
+      cellRows += 1;
+      const label = toLabelNode(cellRow);
+      if (!label || usedLabels.has(label)) continue;
+      if (!label.dataset) label.dataset = {};
+      const info = byCell.get(readCellId(cellRow));
+      if (!info?.riotId || usedRows.has(info)) continue;
+      bind(info, label, 'cell');
+    }
+
+    const free = () => allyLabels.filter((label) => !usedLabels.has(label));
+    const remaining = rows.filter((row) => !usedRows.has(row) && row?.riotId);
+    for (const { row, label } of findLabelsByCurrentNames(free(), remaining)) bind(row, label, 'name');
+
+    const unmatched = remaining.filter((row) => !usedRows.has(row));
+    const labels = free();
+    const count = Math.min(unmatched.length, labels.length);
+    for (let index = 0; index < count; index += 1) bind(unmatched[index], labels[index], 'order');
+
+    return { bindings, cellRows };
+  }
+
+  function dumpAllyList(allyLabels: RevealLabel[]) {
+    if (!diag || !revealLobby || dumpedLobby === revealLobby || !allyLabels.length) return;
+    dumpedLobby = revealLobby;
+    const root = findAllyListRoot(allyLabels);
+    diag.log('reveal-dom', {
+      lobbyKey: revealLobby,
+      labelCount: allyLabels.length,
+      root: root ? sanitizeNode(root, 0) : null,
+      labels: allyLabels.map((label) => sanitizeNode(label, DUMP_DEPTH - 1)),
+    });
   }
 
   function applyRows(rows: RevealSnapshotRow[]) {
-    const byCell = new Map(rows.map((row) => [Number(row.cellId), row]));
-    const used = new Set<RevealSnapshotRow>();
+    if (!revealLobby) revealLobby = `local:${(localLobbySeq += 1)}`;
+    const stale = scrubStaleLabels();
+    const allyLabels = readAllyLabels(doc, rows.filter((row) => row?.riotId).length);
+    const { bindings, cellRows } = bindRows(rows, allyLabels);
 
-    for (const row of rows) {
-      const key = Number(row?.cellId);
-      const bound = boundLabels.get(key);
-      if (!bound || bound.isConnected === false) continue;
-      applyLabel(bound, row);
-      used.add(row);
+    const next = new Map<number, RevealLabel>();
+    const bound = new Set<RevealLabel>();
+    for (const { row, label } of bindings) {
+      applyLabel(doc, label, row, revealLobby);
+      next.set(Number(row.cellId), label);
+      bound.add(label);
     }
-
-    for (const row of doc.querySelectorAll('[data-cell-id]')) {
-      const label = toLabelNode(row);
-      if (!label) continue;
-      if (!label.dataset) label.dataset = {};
-      const cellId = readCellId(row);
-      const info = byCell.get(cellId);
-      if (!info?.riotId) continue;
-      if (used.has(info)) continue;
-      applyLabel(label, info);
-      boundLabels.set(cellId, label);
-      used.add(info);
+    for (const label of collectMarkedLabels()) {
+      if (!bound.has(label)) restoreLabel(label);
     }
+    boundLabels = next;
 
-    const remaining = rows.filter((row) => !used.has(row) && row?.riotId);
-
-    for (const { row, label } of findLabelsByCurrentNames(doc, remaining)) {
-      applyLabel(label, row);
-      boundLabels.set(Number(row.cellId), label);
-      used.add(row);
+    if (diag) {
+      diag.log('reveal', {
+        lobbyKey: revealLobby,
+        cells: rows.map((row) => Number(row.cellId)),
+        bound: bindings.map(({ row, label, how }) => ({
+          cellId: Number(row.cellId),
+          how,
+          docIndex: allyLabels.indexOf(label),
+        })),
+        dataCellIdRows: cellRows,
+        stale,
+      });
+      dumpAllyList(allyLabels);
     }
-
-    const unmatched = remaining.filter((row) => !used.has(row));
-    if (!unmatched.length) {
-      syncChat();
-      return;
-    }
-
-    const labels = readLabelNodes(doc).filter((label) => {
-      if (!label?.dataset) label.dataset = {};
-      return !label.dataset[APPLIED_KEY];
-    });
-    const count = Math.min(unmatched.length, labels.length);
-    for (let index = 0; index < count; index += 1) {
-      const label = labels[index];
-      const info = unmatched[index];
-      applyLabel(label, info);
-      boundLabels.set(Number(info.cellId), label);
-    }
-    syncChat();
-  }
-
-  function syncChat() {
-    chat.setEntries(collectRevealChatPairs(boundLabels, snapshot, ORIGINAL_NAME_KEY));
   }
 
   async function handleSession(session: unknown): Promise<void> {
@@ -624,7 +856,6 @@ export function makeTeamRevealDom({
       return;
     }
 
-    scrubStaleRows();
     currentSession = session;
 
     const lobbyKey = readLobbyKey(session);
@@ -632,8 +863,9 @@ export function makeTeamRevealDom({
     const newLobby = Boolean(lobbyKey && lastLobbyKey && lobbyKey !== lastLobbyKey);
     if (newLobby) {
       clearReveal();
-      pendingScrub = false;
+      currentSession = session;
     }
+    if (!revealLobby) revealLobby = lobbyKey || `local:${(localLobbySeq += 1)}`;
 
     const currentLobbyId = lobbyKey || sessionSignature(session);
     if (getAutoMute() && lcu && currentLobbyId && autoMutedLobbyKey !== currentLobbyId) {
@@ -660,7 +892,7 @@ export function makeTeamRevealDom({
       if (needsReapply()) applyRows(snapshot);
       if (open) renderVisibility();
       if (lobbyKey) lastLobbyKey = lobbyKey;
-      lastTeam = team;
+      lastTeam = rememberTeam(team);
       lastSessionSig = sessionSignature(session);
       return;
     } else if (snapshot.length && applyRemappedSnapshot(session)) {
@@ -668,13 +900,13 @@ export function makeTeamRevealDom({
       if (needsReapply()) applyRows(snapshot);
       if (open) renderVisibility();
       if (lobbyKey) lastLobbyKey = lobbyKey;
-      lastTeam = team;
+      lastTeam = rememberTeam(team);
       lastSessionSig = sessionSignature(session);
       return;
     }
 
     if (lobbyKey) lastLobbyKey = lobbyKey;
-    lastTeam = team;
+    lastTeam = rememberTeam(team);
 
     const sig = sessionSignature(session);
     if (sig && sig === lastSessionSig) {
@@ -705,8 +937,8 @@ export function makeTeamRevealDom({
       snapshot = Array.isArray(next) ? next : [];
       mergeRowsByCell(session);
       applyPickRefresh(session);
-      setStatus(snapshot.length ? 'ready' : 'hidden');
       if (snapshot.length) applyRows(snapshot);
+      setStatus(snapshot.length ? 'ready' : 'hidden');
       if (open) renderVisibility();
       if (typeof onRevealTiming === 'function' && snapshot.length) {
         onRevealTiming({

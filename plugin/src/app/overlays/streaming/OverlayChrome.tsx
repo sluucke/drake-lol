@@ -13,7 +13,7 @@ import type { OverlayPositions, RelativePosition } from '../../../settings';
 import { OVERLAY_SIZES, clampToClient, overlayPieces, toRelative } from './overlayLayout';
 import type { OverlayClientRect, OverlayPoint, OverlaySize } from './overlayLayout';
 
-const DODGE_LABELS: Record<DodgeStatus, string> = { idle: 'dodgeButton', busy: 'dodging', done: 'dodged', failed: 'dodgeFailed' };
+const DODGE_LABELS: Record<DodgeStatus, string> = { idle: 'dodgeButton', busy: 'dodging', pending: 'dodgePending', done: 'dodged', failed: 'dodgeFailed' };
 const DRAG_THRESHOLD = 4;
 const HINT_LIFETIME_MS = 12000;
 

@@ -545,6 +545,111 @@ describe('startChampSelectAutomation', () => {
     expect(onSession).toHaveBeenCalledWith(null);
   });
 
+  it('a session poll that resolves after the dodge is ignored', async () => {
+    vi.useFakeTimers();
+    try {
+      const onSession = vi.fn();
+      const commit = vi.fn().mockResolvedValue({ ok: true });
+      let resolvePoll: (value: unknown) => void = () => {};
+      const getSession = vi.fn(
+        () =>
+          new Promise((resolve) => {
+            resolvePoll = resolve;
+          }),
+      );
+      const handlers = new Map<string, (payload: unknown) => void>();
+      startChampSelectAutomation({
+        getSettings: () => settings(),
+        champSelect: { commit },
+        subscribe: (route, fn) => {
+          handlers.set(route, fn);
+          return () => handlers.delete(route);
+        },
+        getSession,
+        onSession,
+        setTimeoutImpl: setTimeout,
+        clearTimeoutImpl: clearTimeout,
+      });
+      handlers.get(GAMEFLOW_PHASE_ROUTE)!('ChampSelect');
+      const lobbyA = session([act({ id: 5 })]);
+      await handlers.get(SESSION_ROUTE)!(lobbyA);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(getSession).toHaveBeenCalledTimes(1);
+
+      handlers.get(GAMEFLOW_PHASE_ROUTE)!('Lobby');
+      expect(onSession).toHaveBeenLastCalledWith(null);
+
+      resolvePoll(lobbyA);
+      await vi.advanceTimersByTimeAsync(2000);
+
+      expect(onSession).toHaveBeenLastCalledWith(null);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an empty session poll does not re-send the last session', async () => {
+    vi.useFakeTimers();
+    try {
+      const onSession = vi.fn();
+      const getSession = vi.fn(async () => null);
+      const handlers = new Map<string, (payload: unknown) => void>();
+      startChampSelectAutomation({
+        getSettings: () => settings(),
+        champSelect: { commit: vi.fn() },
+        subscribe: (route, fn) => {
+          handlers.set(route, fn);
+          if (route === GAMEFLOW_PHASE_ROUTE) fn('ChampSelect');
+          return () => {};
+        },
+        getSession,
+        onSession,
+        setTimeoutImpl: setTimeout,
+        clearTimeoutImpl: clearTimeout,
+      });
+      await handlers.get(SESSION_ROUTE)!(session([act({ id: 5 })]));
+      onSession.mockClear();
+      await vi.advanceTimersByTimeAsync(1600);
+
+      expect(getSession.mock.calls.length).toBeGreaterThan(1);
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a failed session poll does not re-send the last session', async () => {
+    vi.useFakeTimers();
+    try {
+      const onSession = vi.fn();
+      const getSession = vi.fn(async () => {
+        throw new Error('boom');
+      });
+      const handlers = new Map<string, (payload: unknown) => void>();
+      startChampSelectAutomation({
+        getSettings: () => settings(),
+        champSelect: { commit: vi.fn() },
+        subscribe: (route, fn) => {
+          handlers.set(route, fn);
+          if (route === GAMEFLOW_PHASE_ROUTE) fn('ChampSelect');
+          return () => {};
+        },
+        getSession,
+        onSession,
+        setTimeoutImpl: setTimeout,
+        clearTimeoutImpl: clearTimeout,
+      });
+      await handlers.get(SESSION_ROUTE)!(session([act({ id: 5 })]));
+      onSession.mockClear();
+      await vi.advanceTimersByTimeAsync(1600);
+
+      expect(getSession.mock.calls.length).toBeGreaterThan(1);
+      expect(onSession).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('treats an error body from the client as no session at all', async () => {
     // Outside champ select the endpoint answers 404 with a JSON error body,
     // which is not null and so used to count as a live champ select.

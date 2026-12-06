@@ -115,6 +115,9 @@
       "dodging": "Esquivando…",
       "dodged": "¡Esquivada!",
       "dodgeFailed": "Error",
+      "dodgePending": "Saliendo…",
+      "dodgePendingLine": "Aún saliendo de la Selección de campeones. Revisa el cliente.",
+      "dodgeFailedLine": "No se pudo salir de la Selección de campeones.",
       "mapSide": "Mostrar el lado del mapa en la Selección de campeones",
       "muteAll": "Silenciar a tus compañeros automáticamente en la Selección de campeones",
       "autoMessage": "Enviar un mensaje automático al conectarse al chat",
@@ -289,6 +292,20 @@
     "retry": "Intentar de nuevo"
   },
   "whatsNew": {
+    "v0_4_7": [
+      {
+        "title": "Scouting del equipo en una fila",
+        "body": "Las cinco tarjetas de scouting ahora caben lado a lado, más altas y fáciles de leer. Solo aparece una segunda fila cuando la sala tiene más de cinco jugadores."
+      },
+      {
+        "title": "Mira quién está detrás del nombre oculto",
+        "body": "En salas con nombres ocultos, tus aliados muestran su Riot ID y el nombre oculto aparece en la línea de abajo. Las tarjetas de scouting también lo muestran, y los nombres siguen en el jugador correcto después de un dodge."
+      },
+      {
+        "title": "Dodge en clasificatoria",
+        "body": "En clasificatoria y flex, Dodge cierra el cliente, que es la única forma de salir, y Drake vuelve a abrir League por ti. La penalización normal de dodge sigue aplicando. El botón ahora también queda debajo de la ventana de Drake."
+      }
+    ],
     "v0_4_6": [
       {
         "title": "Desencantar en masa",
@@ -530,6 +547,7 @@
         "RED": "Lado rojo"
       },
       "you": "(Tú)",
+      "maskedAs": "como {name}",
       "unknown": "Desconocido",
       "unranked": "Sin clasificar",
       "queues": {

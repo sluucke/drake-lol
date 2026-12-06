@@ -115,6 +115,9 @@
       "dodging": "Dodgar…",
       "dodged": "Dodgat!",
       "dodgeFailed": "Misslyckades",
+      "dodgePending": "Lämnar…",
+      "dodgePendingLine": "Lämnar fortfarande champ select. Kontrollera klienten.",
+      "dodgeFailedLine": "Kunde inte lämna champ select.",
       "mapSide": "Visa kartsida i champ select",
       "muteAll": "Tysta lagkamrater automatiskt i champ select",
       "autoMessage": "Skicka meddelande automatiskt när chatten ansluter",
@@ -289,6 +292,20 @@
     "retry": "Försök igen"
   },
   "whatsNew": {
+    "v0_4_7": [
+      {
+        "title": "Lagscouting på en rad",
+        "body": "De fem scoutingkorten får nu plats bredvid varandra, högre och lättare att läsa. En andra rad visas bara när lobbyn har fler än fem spelare."
+      },
+      {
+        "title": "Se vem som döljer sig bakom ett dolt namn",
+        "body": "I lobbyer med dolda namn visar dina lagkamrater sitt Riot ID och det dolda namnet står på raden under. Scoutingkorten visar det också, och namnen stannar på rätt spelare efter en dodge."
+      },
+      {
+        "title": "Dodge i rankat",
+        "body": "I rankat och flex stänger Dodge klienten, vilket är det enda sättet att lämna, och Drake öppnar League åt dig igen. Det vanliga dodgestraffet gäller fortfarande. Knappen hamnar nu också under Drake-fönstret."
+      }
+    ],
     "v0_4_6": [
       {
         "title": "Massförtrollning",
@@ -530,6 +547,7 @@
         "RED": "Röd sida"
       },
       "you": "(Du)",
+      "maskedAs": "som {name}",
       "unknown": "Okänd",
       "unranked": "Unranked",
       "queues": {

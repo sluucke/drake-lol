@@ -115,6 +115,9 @@
       "dodging": "Dodging…",
       "dodged": "Dodged!",
       "dodgeFailed": "Failed",
+      "dodgePending": "Leaving…",
+      "dodgePendingLine": "Still leaving champ select. Check the client.",
+      "dodgeFailedLine": "Could not leave champ select.",
       "mapSide": "Show map side in champ select",
       "muteAll": "Auto-mute teammates in champ select",
       "autoMessage": "Auto-send message on chat connect",
@@ -289,6 +292,20 @@
     "retry": "Try again"
   },
   "whatsNew": {
+    "v0_4_7": [
+      {
+        "title": "Team scouting fits on one row",
+        "body": "The five scouting cards now fit side by side, taller and easier to read. A second row only appears when the lobby has more than five players."
+      },
+      {
+        "title": "See who is behind a hidden name",
+        "body": "In lobbies with hidden names, your teammates show their Riot ID and the hidden name sits on the line under it. Scouting cards show it too, and names stay on the right player after a dodge."
+      },
+      {
+        "title": "Dodge in ranked",
+        "body": "In ranked and flex, Dodge closes the client, which is the only way to leave, and Drake opens League again for you. The usual dodge penalty still applies. The button also stays under the Drake window now."
+      }
+    ],
     "v0_4_6": [
       {
         "title": "Bulk disenchant",
@@ -530,6 +547,7 @@
         "RED": "Red Side"
       },
       "you": "(You)",
+      "maskedAs": "as {name}",
       "unknown": "Unknown",
       "unranked": "Unranked",
       "queues": {

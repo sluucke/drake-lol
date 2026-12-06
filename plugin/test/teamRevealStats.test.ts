@@ -183,6 +183,23 @@ describe('match pool helpers', () => {
       isLocalPlayer: true,
     });
   });
+
+  it('remap matches hidden-name players by obfuscated puuid', () => {
+    const snapshot = [
+      { cellId: 0, puuid: 'real-a', obfuscatedPuuid: 'obf-a', riotId: 'A#1', wins: 8 },
+      { cellId: 1, puuid: 'real-b', obfuscatedPuuid: 'obf-b', riotId: 'B#2', wins: 1 },
+    ];
+    const { rows, ok, changed } = remapSnapshotToSession(snapshot, {
+      myTeam: [
+        { cellId: 0, puuid: '', summonerId: 0, obfuscatedPuuid: 'obf-b' },
+        { cellId: 1, puuid: '', summonerId: 0, obfuscatedPuuid: 'obf-a' },
+      ],
+    });
+    expect(ok).toBe(true);
+    expect(changed).toBe(true);
+    expect(rows[0]).toMatchObject({ cellId: 0, riotId: 'B#2', puuid: 'real-b' });
+    expect(rows[1]).toMatchObject({ cellId: 1, riotId: 'A#1', puuid: 'real-a' });
+  });
 });
 
 describe('formatWl', () => {

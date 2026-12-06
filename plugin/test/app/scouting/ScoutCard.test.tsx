@@ -67,7 +67,10 @@ describe('ScoutCard', () => {
     const card = container.querySelector('.drk-scout-card')!;
     expect(card.className).toContain('is-you');
     expect(screen.getByRole('heading').textContent).toContain('Me#TAG');
-    expect(screen.getByRole('heading').textContent).toContain('(You)');
+    expect(screen.getByRole('heading').textContent).not.toContain('(You)');
+    const you = container.querySelector('.drk-scout-card__you')!;
+    expect(you.textContent).toBe('(You)');
+    expect(you.parentElement!.className).toBe('drk-scout-card__head');
     expect(screen.getByText('Gold II · 45 LP')).toBeTruthy();
     expect(screen.getByText('Recent W/L · last 10 games')).toBeTruthy();
     expect(card.querySelector('.drk-wl .is-win')!.textContent).toBe('8W');
@@ -75,8 +78,8 @@ describe('ScoutCard', () => {
     expect(card.textContent).toContain('80%');
     expect(screen.getByText('3.25')).toBeTruthy();
     expect(screen.getByText('2W/1L')).toBeTruthy();
-    expect(screen.getByText('Ahri · 12g · 58%')).toBeTruthy();
-    expect(screen.getByText('Yasuo · 30g · 18W/12L · 60%')).toBeTruthy();
+    expect(screen.getByText('12g · 58%')).toBeTruthy();
+    expect(screen.getByText('30g · 18W/12L · 60%')).toBeTruthy();
     const games = card.querySelectorAll('.drk-scout-game');
     expect(games).toHaveLength(2);
     expect(games[0].className).toContain('is-win');
@@ -108,13 +111,35 @@ describe('ScoutCard', () => {
 
   it('shows no games for an unplayed pick', () => {
     render({ ...ROW, pickedGames: 0 });
-    expect(screen.getByText('Ahri · no games')).toBeTruthy();
+    expect(screen.getByText('no games')).toBeTruthy();
   });
 
   it('is translated', () => {
     const { container } = render(ROW, 'pt_BR');
     expect(screen.getByText('Ouro II · 45 PDL')).toBeTruthy();
     expect(container.querySelector('.drk-wl .is-win')!.textContent).toBe('8V');
-    expect(screen.getByRole('heading').textContent).toContain('(Você)');
+    expect(container.querySelector('.drk-scout-card__you')!.textContent).toBe('(Você)');
+  });
+
+  it('shows the masked name under the Riot ID', () => {
+    render({ ...ROW, maskedName: 'Murk Wolf' });
+    expect(screen.getByText('as Murk Wolf')).toBeTruthy();
+  });
+
+  it('hides the masked line when it equals the Riot ID', () => {
+    const { container } = render({ ...ROW, maskedName: 'Me#TAG' });
+    expect(container.querySelector('.drk-scout-card__masked')).toBeNull();
+    expect(screen.queryByText('as Me#TAG')).toBeNull();
+  });
+
+  it('hides the masked line when absent', () => {
+    const { container } = render(ROW);
+    expect(container.querySelector('.drk-scout-card__masked')).toBeNull();
+  });
+
+  it('long Riot ID keeps its full name in the title', () => {
+    const long = 'AVeryLongSummonerNameIndeed#EUW1';
+    const { container } = render({ ...ROW, riotId: long });
+    expect(container.querySelector('.drk-scout-card__name')!.getAttribute('title')).toBe(long);
   });
 });

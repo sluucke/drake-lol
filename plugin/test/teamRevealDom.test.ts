@@ -11,27 +11,9 @@ import type { TeamRevealState } from '../src/app/store/teamRevealSlice';
 
 type Dataset = Record<string, string | undefined>;
 
-interface FakeChatNode {
-  className?: string;
-  textContent?: string;
-  dataset?: Dataset;
-  style?: object;
-  children: FakeChatNode[];
-  parentNode?: FakeChatNode | null;
-  isConnected?: boolean;
-  appendChild?(child: FakeChatNode): FakeChatNode;
-  querySelector?(sel: string): FakeChatNode | null;
-  setAttribute?(name: string, value: string): void;
-  getAttribute?(name: string): string | null;
-  removeAttribute?(): void;
-  remove?(): void;
-}
-
-type FakeCreated = FakeChatNode & { dataset: Dataset; parentNode: FakeChatNode | null };
-
 type LooseOptions = Omit<
   TeamRevealDomOptions,
-  'doc' | 'subscribe' | 'loadSnapshot' | 'lcu' | 'muteTeammatesImpl' | 'sendChampSelectMessageImpl' | 'buildPanel' | 'MutationObserverImpl'
+  'doc' | 'subscribe' | 'loadSnapshot' | 'lcu' | 'muteTeammatesImpl' | 'sendChampSelectMessageImpl' | 'buildPanel'
 > & {
   doc: object;
   subscribe?: (route: string, fn: (payload: unknown) => void) => () => void;
@@ -40,7 +22,6 @@ type LooseOptions = Omit<
   muteTeammatesImpl?: (...args: never[]) => Promise<unknown>;
   sendChampSelectMessageImpl?: (...args: never[]) => Promise<unknown>;
   buildPanel?: object | null;
-  MutationObserverImpl?: unknown;
 };
 
 const makeTeamRevealDom = (opts: LooseOptions) => realMakeTeamRevealDom(opts as unknown as TeamRevealDomOptions);
@@ -51,6 +32,119 @@ function makeRow(cellId: number, text: string) {
     dataset: { cellId: String(cellId) },
     querySelector: () => label,
     _label: label,
+  };
+}
+
+interface FakeParent {
+  className: string;
+  parentElement: FakeParent | null;
+}
+
+function nest(...classNames: string[]): FakeParent {
+  let node: FakeParent | null = null;
+  for (const className of classNames) node = { className, parentElement: node };
+  return node as FakeParent;
+}
+
+class FakeEl {
+  dataset: Dataset = {};
+  className = '';
+  style = { cssText: '' };
+  isConnected = true;
+  kids: FakeEl[] = [];
+  originalKids: FakeEl[] = [];
+  text: string;
+  nodeType = 1;
+  htmlWrites: string[] = [];
+  attrs = new Map<string, string>();
+  parentElement: FakeParent | null = null;
+
+  constructor(
+    public order: number,
+    text = '',
+  ) {
+    this.text = '';
+    if (order >= 0 && text) {
+      this.kids = [FakeEl.textNode(text)];
+      this.originalKids = this.kids;
+    }
+    else this.text = text;
+  }
+
+  static textNode(text: string): FakeEl {
+    const node = new FakeEl(-1, text);
+    node.nodeType = 3;
+    return node;
+  }
+
+  clientText(): FakeEl {
+    return this.originalKids[0];
+  }
+
+  get childNodes(): FakeEl[] {
+    return this.kids;
+  }
+
+  get textContent(): string {
+    return this.kids.length ? this.kids.map((kid) => kid.textContent).join('') : this.text;
+  }
+
+  set textContent(value: string | null) {
+    this.kids = [];
+    this.text = value ?? '';
+  }
+
+  get innerHTML(): string {
+    return this.kids.length
+      ? this.kids
+          .map((kid) => (kid.nodeType === 3 ? kid.textContent : `<span class="${kid.className}">${kid.textContent}</span>`))
+          .join('')
+      : this.text;
+  }
+
+  set innerHTML(value: string) {
+    this.htmlWrites.push(value);
+    this.kids = [];
+    this.text = value;
+  }
+
+  append(...nodes: (FakeEl | string)[]) {
+    for (const node of nodes) this.kids.push(typeof node === 'string' ? FakeEl.textNode(node) : node);
+  }
+
+  setAttribute(name: string, value: string) {
+    this.attrs.set(name, value);
+  }
+
+  getAttribute(name: string) {
+    return this.attrs.get(name) ?? null;
+  }
+
+  removeAttribute(name: string) {
+    this.attrs.delete(name);
+  }
+
+  querySelector(sel: string) {
+    if (sel === '.drake-reveal-name' || sel === '.drake-reveal-stats') {
+      return this.kids.find((kid) => kid.className === sel.slice(1)) ?? null;
+    }
+    return null;
+  }
+
+  compareDocumentPosition(other: FakeEl) {
+    return other.order > this.order ? 4 : 2;
+  }
+}
+
+function fakeDoc(groups: Record<string, FakeEl[]>) {
+  const all = () => [...new Set(Object.values(groups).flat())].filter((el) => el.isConnected);
+  return {
+    querySelectorAll(sel: string) {
+      if (sel === '[data-drake-lobby]') return all().filter((el) => el.dataset.drakeLobby);
+      if (sel === '[data-drake-reveal-root]') return all().filter((el) => el.dataset.drakeRevealRoot);
+      return (groups[sel] || []).filter((el) => el.isConnected);
+    },
+    createElement: () => new FakeEl(-1),
   };
 }
 
@@ -348,21 +442,10 @@ describe('teamRevealDom', () => {
   });
 
   it('still restores our reveal markup when the reused row was not rewritten by the client', async () => {
-    const label = {
-      textContent: 'MaskedOne',
-      innerHTML: 'MaskedOne',
-      dataset: {} as Dataset,
-      style: { cssText: '' },
-      querySelector(sel: string) {
-        if (sel === '.drake-reveal-name' && String(this.innerHTML).includes('drake-reveal-name')) {
-          return { textContent: 'OldAlly#TAG' };
-        }
-        return null;
-      },
-    };
+    const label = new FakeEl(0, 'MaskedOne');
     const rows = [{ dataset: { cellId: '0' }, querySelector: () => label, _label: label }];
     let visible = rows;
-    const doc = { querySelectorAll: () => visible };
+    const doc = { querySelectorAll: () => visible, createElement: () => new FakeEl(-1) };
     const loadSnapshot = vi.fn(async () => [
       { cellId: 0, riotId: 'OldAlly#TAG', wins: 1, losses: 0, winRate: 100, matchesUsed: 1 },
     ]);
@@ -582,9 +665,9 @@ describe('teamRevealDom', () => {
   });
 
   it('adds wl below name after load when label uses innerHTML', async () => {
-    const label = { textContent: 'MaskedOne', innerHTML: 'MaskedOne', dataset: {} as Dataset, style: {} };
+    const label = new FakeEl(0, 'MaskedOne');
     const rows = [{ dataset: { cellId: '0' }, querySelector: () => label, _label: label }];
-    const doc = { querySelectorAll: () => rows };
+    const doc = { querySelectorAll: () => rows, createElement: () => new FakeEl(-1) };
     let finish: (rows: unknown) => void = () => {};
     const loadSnapshot = vi.fn((_session: unknown, hooks: RevealLoadHooks) => {
       hooks?.onProgress?.([{ cellId: 0, riotId: 'RealOne#TAG' }] as RevealSnapshotRow[]);
@@ -601,7 +684,7 @@ describe('teamRevealDom', () => {
     ctl.setEnabled(true);
     const pending = ctl.handleSession({ myTeam: [{ cellId: 0 }] });
     expect(label.innerHTML).toContain('RealOne#TAG');
-    expect(label.innerHTML).not.toContain('drake-reveal-stats');
+    expect(label.innerHTML).not.toContain('8W');
 
     finish([{ cellId: 0, riotId: 'RealOne#TAG', wins: 8, losses: 2, winRate: 80, matchesUsed: 10 }]);
     await pending;
@@ -883,9 +966,12 @@ describe('teamRevealDom', () => {
   });
 
   it('reveals again for a new lobby after dodge without clearing session manually', async () => {
-    const label = { textContent: 'MaskedOne', innerHTML: 'MaskedOne', dataset: {} as Dataset, style: {} };
+    const label = new FakeEl(0, 'MaskedOne');
     const rows = [{ dataset: { cellId: '0' }, querySelector: () => label, _label: label }];
-    const doc = { querySelectorAll: (sel: string) => (String(sel).includes('data-drake-reveal-root') ? [label] : rows) };
+    const doc = {
+      querySelectorAll: (sel: string) => (String(sel).includes('data-drake') ? [label] : rows),
+      createElement: () => new FakeEl(-1),
+    };
     const loadSnapshot = vi
       .fn()
       .mockResolvedValueOnce([{ cellId: 0, riotId: 'OldAlly#TAG', wins: 1, losses: 0, winRate: 100, matchesUsed: 1 }])
@@ -913,141 +999,423 @@ describe('teamRevealDom', () => {
     expect(label.innerHTML).toContain('NewAlly#TAG');
     expect(label.innerHTML).not.toContain('OldAlly#TAG');
   });
+
+  it('reused detached rows from the previous lobby are scrubbed when they reattach', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const loadSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { cellId: 0, riotId: 'OldA#1', wins: 1, losses: 0, winRate: 100, matchesUsed: 1 },
+        { cellId: 1, riotId: 'OldB#1', wins: 1, losses: 0, winRate: 100, matchesUsed: 1 },
+      ])
+      .mockResolvedValueOnce([
+        { cellId: 0, riotId: 'NewA#2', wins: 2, losses: 0, winRate: 100, matchesUsed: 2 },
+        { cellId: 1, riotId: 'NewB#2', wins: 2, losses: 0, winRate: 100, matchesUsed: 2 },
+      ]);
+    const ctl = makeTeamRevealDom({ doc, subscribe: () => () => {}, loadSnapshot });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ gameId: 111, myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+    expect(a.textContent).toContain('OldA#1');
+
+    a.isConnected = false;
+    b.isConnected = false;
+    a.clientText().textContent = 'Masked C';
+    b.clientText().textContent = 'Masked D';
+    await ctl.handleSession(null);
+    const lobbyB = { gameId: 222, myTeam: [{ cellId: 0 }, { cellId: 1 }] };
+    await ctl.handleSession(lobbyB);
+
+    a.isConnected = true;
+    b.isConnected = true;
+    await ctl.handleSession(lobbyB);
+
+    expect(a.textContent).toContain('NewA#2');
+    expect(b.textContent).toContain('NewB#2');
+    expect(a.getAttribute('title')).toBe('Masked C');
+    expect(b.getAttribute('title')).toBe('Masked D');
+    expect(a.dataset.drakeLobby).toBe('game:222');
+  });
+
+  it('labels are bound in document order', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const c = new FakeEl(3, 'Masked C');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [c], '.summoner-name': [a, b] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1' },
+        { cellId: 1, riotId: 'Two#2' },
+        { cellId: 2, riotId: 'Three#3' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }, { cellId: 2 }] });
+
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
+    expect(c.querySelector('.drake-reveal-name')?.textContent).toBe('Three#3');
+  });
+
+  it('champion name nodes are never relabelled', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const champ = new FakeEl(3, 'Ahri');
+    const skin = new FakeEl(4, 'Star Guardian');
+    const doc = fakeDoc({
+      '[data-testid="summoner-name"]': [a, b],
+      '[class*="champ-select"] [class*="name"]': [champ, skin],
+    });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1' },
+        { cellId: 1, riotId: 'Two#2' },
+        { cellId: 2, riotId: 'Three#3' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }, { cellId: 2 }] });
+
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
+    expect(champ.textContent).toBe('Ahri');
+    expect(skin.textContent).toBe('Star Guardian');
+    expect(champ.dataset.drakeTeamRevealApplied).toBeUndefined();
+  });
+
+  it('riot id is written as text, not HTML', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a] });
+    const riotId = 'Evil<b>x</b>#TAG';
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [{ cellId: 0, riotId, wins: 3, losses: 1, winRate: 75, matchesUsed: 4 }],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }] });
+
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe(riotId);
+    expect(a.textContent).toBe(`${riotId}3W/1L · 75% · Masked A`);
+    expect(a.htmlWrites.some((html) => html.includes('<b>'))).toBe(false);
+  });
+
+  it('stats line shows the masked name next to the record', async () => {
+    const a = new FakeEl(1, 'Murk Wolf');
+    const b = new FakeEl(2, 'Self');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'Real#1', wins: 3, losses: 1, winRate: 75, matchesUsed: 4 },
+        { cellId: 1, riotId: 'Self#2' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+
+    expect(a.querySelector('.drake-reveal-stats')?.textContent).toBe('3W/1L · 75% · Murk Wolf');
+    expect(b.querySelector('.drake-reveal-stats')).toBeNull();
+  });
+
+  it('hover shows the masked name', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [{ cellId: 0, riotId: 'Real#1' }],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }] });
+    expect(a.getAttribute('title')).toBe('Masked A');
+
+    ctl.setEnabled(false);
+    expect(a.textContent).toBe('Masked A');
+    expect(a.getAttribute('title')).toBeNull();
+  });
+
+  it('blank identity update does not hide a later swap', async () => {
+    const row0 = makeRow(0, 'MaskedMe');
+    const row1 = makeRow(1, 'MaskedOther');
+    const rows = [row0, row1];
+    const doc = { querySelectorAll: () => rows };
+    const loadSnapshot = vi.fn(async () => [
+      { cellId: 0, riotId: 'Me#TAG', puuid: 'me', wins: 8, losses: 2, winRate: 80, matchesUsed: 10 },
+      { cellId: 1, riotId: 'Other#TAG', puuid: 'other', wins: 1, losses: 9, winRate: 10, matchesUsed: 10 },
+    ]);
+    const ctl = makeTeamRevealDom({ doc, subscribe: () => () => {}, loadSnapshot });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({
+      myTeam: [
+        { cellId: 0, puuid: 'me' },
+        { cellId: 1, puuid: 'other' },
+      ],
+    });
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+    await ctl.handleSession({
+      myTeam: [
+        { cellId: 0, puuid: 'other' },
+        { cellId: 1, puuid: 'me' },
+      ],
+    });
+
+    expect(loadSnapshot).toHaveBeenCalledTimes(1);
+    expect(row0._label.textContent).toContain('Other#TAG');
+    expect(row1._label.textContent).toContain('Me#TAG');
+  });
+
+  it('rows carry the masked name of their bound label', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const spy = viewSpy();
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1' },
+        { cellId: 1, riotId: 'Two#2' },
+      ],
+      publishView: spy.publishView,
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+
+    expect(spy.last().rows.map((row) => row.maskedName)).toEqual(['Masked A', 'Masked B']);
+  });
+
+  it('masked name follows the player when a hidden-name lobby swaps pick order', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const spy = viewSpy();
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1', puuid: 'p1', assignedPosition: 'TOP' },
+        { cellId: 1, riotId: 'Two#2', puuid: 'p2', assignedPosition: 'MIDDLE' },
+      ],
+      publishView: spy.publishView,
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({
+      myTeam: [
+        { cellId: 0, puuid: 'p1', assignedPosition: 'TOP' },
+        { cellId: 1, puuid: 'p2', assignedPosition: 'MIDDLE' },
+      ],
+    });
+    expect(spy.last().rows.map((row) => [row.riotId, row.maskedName])).toEqual([
+      ['One#1', 'Masked A'],
+      ['Two#2', 'Masked B'],
+    ]);
+
+    a.clientText().textContent = 'Masked B';
+    b.clientText().textContent = 'Masked A';
+    await ctl.handleSession({
+      myTeam: [
+        { cellId: 0, puuid: 'p2', assignedPosition: 'TOP' },
+        { cellId: 1, puuid: 'p1', assignedPosition: 'MIDDLE' },
+      ],
+    });
+
+    const byId = Object.fromEntries(spy.last().rows.map((row) => [row.riotId, row.maskedName]));
+    expect(byId).toEqual({ 'One#1': 'Masked A', 'Two#2': 'Masked B' });
+    expect(a.getAttribute('title')).toBe('Masked B');
+    expect(b.getAttribute('title')).toBe('Masked A');
+  });
+
+  it('does not report a masked name when the label already showed the real name', async () => {
+    const a = new FakeEl(1, 'One');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a] });
+    const spy = viewSpy();
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [{ cellId: 0, riotId: 'One#1' }],
+      publishView: spy.publishView,
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }] });
+
+    expect(spy.last().rows[0].maskedName).toBe('');
+    expect(a.getAttribute('title')).toBeNull();
+  });
+
+  it('still binds names when the champ select root has a bench-enabled class', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    const root = nest('champ-select bench-enabled', 'party');
+    a.parentElement = { className: 'summoner', parentElement: root };
+    b.parentElement = { className: 'summoner', parentElement: root };
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1' },
+        { cellId: 1, riotId: 'Two#2' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
+  });
+
+  it('skips enemy labels when the ally labels cover every row', async () => {
+    const enemyA = new FakeEl(1, 'Enemy A');
+    const enemyB = new FakeEl(2, 'Enemy B');
+    const a = new FakeEl(3, 'Masked A');
+    const b = new FakeEl(4, 'Masked B');
+    enemyA.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'enemy-party') };
+    enemyB.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'enemy-party') };
+    a.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'ally-party') };
+    b.parentElement = { className: 'summoner', parentElement: nest('champ-select', 'ally-party') };
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [enemyA, enemyB, a, b] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [
+        { cellId: 0, riotId: 'One#1' },
+        { cellId: 1, riotId: 'Two#2' },
+      ],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+
+    expect(enemyA.textContent).toBe('Enemy A');
+    expect(enemyB.textContent).toBe('Enemy B');
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('One#1');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('Two#2');
+  });
+
+  it('restores a label with no original markup as text, not HTML', async () => {
+    class BareEl extends FakeEl {
+      override get innerHTML(): string {
+        return '';
+      }
+
+      override set innerHTML(value: string) {
+        this.htmlWrites.push(value);
+        this.kids = [];
+        this.text = value;
+      }
+    }
+    const a = new BareEl(1, 'Masked <i>A');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a] });
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [{ cellId: 0, riotId: 'Real#1' }],
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ myTeam: [{ cellId: 0 }] });
+    ctl.setEnabled(false);
+
+    expect(a.textContent).toBe('Masked <i>A');
+    expect(a.htmlWrites).toEqual([]);
+  });
+
+  it('scrubs stale lobby labels that reattach after the new lobby is already bound', async () => {
+    const oldA = new FakeEl(3, 'Old masked A');
+    const oldB = new FakeEl(4, 'Old masked B');
+    const a = new FakeEl(1, 'Masked A');
+    const b = new FakeEl(2, 'Masked B');
+    a.isConnected = false;
+    b.isConnected = false;
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a, b, oldA, oldB] });
+    const loadSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce([
+        { cellId: 0, riotId: 'OldA#1' },
+        { cellId: 1, riotId: 'OldB#1' },
+      ])
+      .mockResolvedValueOnce([
+        { cellId: 0, riotId: 'NewA#2' },
+        { cellId: 1, riotId: 'NewB#2' },
+      ]);
+    const ctl = makeTeamRevealDom({ doc, subscribe: () => () => {}, loadSnapshot });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ gameId: 111, myTeam: [{ cellId: 0 }, { cellId: 1 }] });
+    expect(oldA.querySelector('.drake-reveal-name')?.textContent).toBe('OldA#1');
+
+    oldA.isConnected = false;
+    oldB.isConnected = false;
+    await ctl.handleSession(null);
+    a.isConnected = true;
+    b.isConnected = true;
+    const lobbyB = { gameId: 222, myTeam: [{ cellId: 0 }, { cellId: 1 }] };
+    await ctl.handleSession(lobbyB);
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('NewA#2');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('NewB#2');
+
+    oldA.isConnected = true;
+    oldB.isConnected = true;
+    await ctl.handleSession(lobbyB);
+
+    expect(loadSnapshot).toHaveBeenCalledTimes(2);
+    expect(oldA.textContent).toBe('Old masked A');
+    expect(oldB.textContent).toBe('Old masked B');
+    expect(oldA.dataset.drakeLobby).toBeUndefined();
+    expect(a.querySelector('.drake-reveal-name')?.textContent).toBe('NewA#2');
+    expect(b.querySelector('.drake-reveal-name')?.textContent).toBe('NewB#2');
+    expect(a.dataset.drakeLobby).toBe('game:222');
+  });
+
+  it('logs how each cell was bound without names', async () => {
+    const a = new FakeEl(1, 'Masked A');
+    const doc = fakeDoc({ '[data-testid="summoner-name"]': [a] });
+    const events: { kind: string; data: Record<string, unknown> }[] = [];
+    const ctl = makeTeamRevealDom({
+      doc,
+      subscribe: () => () => {},
+      loadSnapshot: async () => [{ cellId: 3, riotId: 'Secret#1' }],
+      diag: { log: (kind: string, data: Record<string, unknown>) => events.push({ kind, data }) },
+    });
+
+    ctl.setEnabled(true);
+    await ctl.handleSession({ gameId: 9, myTeam: [{ cellId: 3 }] });
+
+    const reveal = events.find((event) => event.kind === 'reveal');
+    expect(reveal?.data).toMatchObject({
+      lobbyKey: 'game:9',
+      cells: [3],
+      bound: [{ cellId: 3, how: 'order', docIndex: 0 }],
+      dataCellIdRows: 0,
+      stale: 0,
+    });
+    expect(events.filter((event) => event.kind === 'reveal-dom')).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain('Secret');
+    expect(JSON.stringify(events)).not.toContain('Masked A');
+  });
 });
 
 describe('revealed status auto dismiss', () => {
   it('uses an eight-second default dismiss', () => {
     expect(STATUS_READY_MS).toBe(8000);
-  });
-
-  it('injects a local chat name map and rewrites chat authors from reveal originals', async () => {
-    const rows = [makeRow(1, 'arongejo'), makeRow(2, 'bob')];
-    const chatRoot: FakeChatNode = {
-      className: 'chat-window',
-      children: [],
-      parentNode: null,
-      appendChild(child: FakeChatNode) {
-        this.children.push(child);
-        child.parentNode = this;
-        return child;
-      },
-      querySelector(sel: string) {
-        if (sel === '[data-drake-chat-map]') {
-          return this.children.find((c) => c.dataset?.drakeChatMap === '1') || null;
-        }
-        return null;
-      },
-    };
-    const authorA: FakeChatNode = { className: 'name', textContent: 'arongejo', dataset: {} as Dataset, children: [] };
-    const authorB: FakeChatNode = { className: 'name', textContent: 'bob', dataset: {} as Dataset, children: [] };
-    const msgA: FakeChatNode = { className: 'chat-message', children: [authorA], dataset: {} as Dataset };
-    const msgB: FakeChatNode = { className: 'chat-message', children: [authorB], dataset: {} as Dataset };
-    chatRoot.children.push(msgA, msgB);
-    authorA.parentNode = msgA;
-    authorB.parentNode = msgB;
-
-    const body: FakeChatNode = { children: [chatRoot], className: '', dataset: {} as Dataset };
-    chatRoot.parentNode = body;
-
-    function walk(node: FakeChatNode, visit: (node: FakeChatNode) => void) {
-      visit(node);
-      for (const child of node.children || []) walk(child, visit);
-    }
-
-    const doc = {
-      body,
-      querySelectorAll(sel: string) {
-        if (sel === '[data-cell-id]' || sel === undefined) return rows;
-        const out: FakeChatNode[] = [];
-        walk(body, (node) => {
-          if (sel === '.chat-window' && node.className === 'chat-window') out.push(node);
-          if (sel === '.name' && node.className === 'name') out.push(node);
-          if (sel === '[data-drake-chat-map]' && node.dataset?.drakeChatMap === '1') out.push(node);
-          if (sel?.includes?.('chat-window') && String(node.className || '').includes('chat-window')) {
-            out.push(node);
-          }
-        });
-        if (sel === '[data-cell-id]') return rows;
-        return out;
-      },
-      querySelector(sel: string) {
-        return this.querySelectorAll(sel)[0] || null;
-      },
-      createElement(): FakeCreated {
-        return {
-          className: '',
-          textContent: '',
-          dataset: {} as Dataset,
-          style: {},
-          children: [],
-          parentNode: null,
-          isConnected: true,
-          setAttribute(name: string, value: string) {
-            if (name.startsWith('data-')) {
-              const key = name
-                .slice(5)
-                .replace(/-([a-z])/g, (_: string, c: string) => c.toUpperCase());
-              this.dataset[key] = value;
-            }
-          },
-          getAttribute(name: string) {
-            if (name.startsWith('data-')) {
-              const key = name
-                .slice(5)
-                .replace(/-([a-z])/g, (_: string, c: string) => c.toUpperCase());
-              return this.dataset[key] ?? null;
-            }
-            return null;
-          },
-          removeAttribute() {},
-          appendChild(child: FakeChatNode) {
-            this.children.push(child);
-            child.parentNode = this;
-            return child;
-          },
-          remove() {
-            if (!this.parentNode) return;
-            this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
-            this.parentNode = null;
-            this.isConnected = false;
-          },
-          querySelector(sel: string) {
-            if (sel === '[data-drake-chat-map]') {
-              return this.children.find((c) => c.dataset?.drakeChatMap === '1') || null;
-            }
-            return null;
-          },
-        };
-      },
-    };
-
-    // toLabelNode uses row.querySelector — makeRow already provides that.
-    rows.forEach((row) => {
-      (row as { isConnected?: boolean }).isConnected = true;
-    });
-
-    const ctl = makeTeamRevealDom({
-      doc,
-      subscribe: () => () => {},
-      loadSnapshot: async () => [
-        { cellId: 1, riotId: 'xyz#br1', wins: 1, losses: 0, winRate: 100 },
-        { cellId: 2, riotId: 'bob#na1', wins: 0, losses: 1, winRate: 0 },
-      ],
-      MutationObserverImpl: null,
-    });
-
-    ctl.setEnabled(true);
-    await ctl.handleSession({ myTeam: [{ cellId: 1 }, { cellId: 2 }] });
-
-    const mapNode = chatRoot.children.find((c) => c.dataset?.drakeChatMap === '1');
-    expect(mapNode?.textContent).toBe('arongejo → xyz#br1\nbob → bob#na1');
-    expect(authorA.textContent).toBe('xyz#br1');
-    expect(authorB.textContent).toBe('bob#na1');
-
-    ctl.setEnabled(false);
-    expect(chatRoot.children.find((c) => c.dataset?.drakeChatMap === '1')).toBeFalsy();
-    expect(authorA.textContent).toBe('arongejo');
-    expect(authorB.textContent).toBe('bob');
   });
 });
 
